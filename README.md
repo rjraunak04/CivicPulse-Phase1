@@ -1,33 +1,33 @@
 # CivicPulse Phase 1
 
-**Data Foundation and Service Analytics for Kshipra Jal Seva Limited**
+**Data Foundation and Service Analytics Platform**
 
-**Project:** CivicPulse
-**Release:** Phase 1 — v1.0.0
-**Client:** Kshipra Jal Seva Limited, Ujjain
-
+**Project:** CivicPulse  
+**Release:** Phase 1 — v1.0.0  
+**Organisation:** LogicVeda Technologies  
+**Project Period:** December 2026
 
 ---
 
 ## 1. Project Overview
 
-CivicPulse Phase 1 focuses on building a reliable data foundation and service analytics platform for Kshipra Jal Seva Limited.
+CivicPulse Phase 1 focuses on establishing a reliable data foundation and service analytics platform for a service operations use case.
 
-The project aims to organise the client's monthly complaint register exports, establish consistent data quality and business rules, calculate service performance measures, and provide operational insights through an interactive dashboard and management findings report.
+The project aims to organise monthly complaint register exports, establish consistent data quality checks, define analytical data structures, calculate service performance measures, and provide operational insights through an interactive dashboard and management findings report.
 
-The primary business objective is to identify which zones miss the leak repair target most often and determine whether performance is improving or deteriorating over the twelve-month period.
+The primary business objective is to identify service areas that frequently miss repair targets and assess how operational performance changes over the twelve-month reporting period.
 
 ## 2. Project Objectives
 
 The main objectives of Phase 1 are:
 
 - Establish a reliable and reproducible data ingestion process.
-- Validate complaint records and maintain a record of rejected rows.
+- Validate complaint records and maintain rejected-row information.
 - Organise complaint data into analytical fact and dimension tables.
 - Define service performance measures consistently.
 - Analyse complaint resolution time and SLA compliance.
 - Track daily complaints and open backlog.
-- Identify and analyse burst-main incidents.
+- Identify and analyse major service incidents.
 - Provide an interactive service analytics dashboard.
 - Prepare a findings report with evidence-based recommendations.
 
@@ -43,15 +43,15 @@ The main objectives of Phase 1 are:
 - SLA target and resolution-time analysis.
 - Daily complaint and backlog reporting.
 - Weekly complaint status reporting.
-- Monthly regulatory return.
+- Monthly regulatory reporting.
 - Interactive dashboard.
 - Management findings report.
 
 ### Excluded
 
 - Forecasting and predictive modelling.
-- Changes to the client's existing complaint register.
-- Network infrastructure analysis involving unavailable pipe, valve and pressure data.
+- Changes to the existing complaint register.
+- Network infrastructure analysis requiring unavailable infrastructure data.
 - Billing disputes in service performance measures.
 
 Forecasting is planned for Release 2.0 and is not part of Phase 1.
@@ -63,7 +63,7 @@ Forecasting is planned for Release 2.0 and is not part of Phase 1.
 | Programming Language | Python 3.11+ |
 | Analytical Database | DuckDB |
 | Data Storage | Parquet |
-| Data Processing | Polars or Pandas |
+| Data Processing | Polars / Pandas |
 | Data Validation | Pandera |
 | Dashboard | Streamlit |
 | Visualization | Plotly |
@@ -77,29 +77,24 @@ Forecasting is planned for Release 2.0 and is not part of Phase 1.
 ```text
 CivicPulse-Phase1/
 │
-├── pipeline/
-│   ├── ingest.py
-│   └── validate.py
-│
-├── sql/
-│
-├── metrics/
-│
-├── notebooks/
-│
-├── dashboard/
-│
-├── tests/
-│
-├── data/
-│   ├── raw/
-│   └── clean/
-│
 ├── .github/
 │   └── workflows/
 │       └── ci.yml
 │
+├── dashboard/
+├── data/
+├── docs/
+├── metrics/
+├── notebooks/
+├── pipeline/
+├── sql/
+│
+├── tests/
+│   └── test_validation.py
+│
+├── Dockerfile
 ├── Makefile
+├── pipeline.py
 ├── requirements.txt
 ├── .gitignore
 └── README.md
@@ -107,40 +102,27 @@ CivicPulse-Phase1/
 
 ### Directory Responsibilities
 
-| Directory | Responsibility |
+| Directory / File | Responsibility |
 |---|---|
-| `pipeline/` | Monthly ingestion and data validation |
-| `sql/` | Documented SQL queries and analytical tables |
+| `pipeline/` | Data ingestion and validation modules |
+| `sql/` | SQL queries and analytical transformations |
 | `metrics/` | Centralised service performance calculations |
 | `notebooks/` | Exploratory data analysis |
 | `dashboard/` | Streamlit dashboard application |
 | `tests/` | Automated tests |
-| `data/raw/` | Original client data files |
-| `data/clean/` | Validated and transformed data |
+| `data/` | Data storage; client data is excluded from Git |
+| `docs/` | Project documentation |
 | `.github/workflows/` | GitHub Actions automation |
+| `pipeline.py` | Initial pipeline entry point |
+| `Dockerfile` | Python container configuration |
+| `requirements.txt` | Python dependencies |
+| `Makefile` | Common development commands |
 
-Raw and client-derived data files are excluded from Git version control.
+Some directories are reserved for upcoming implementation and may remain empty until their respective features are developed.
 
-## 6. Client Business Rules
+## 6. Core Functional Requirements
 
-The following rules are specified in the Kshipra Jal Seva Limited BRD v1.0:
-
-1. A complaint belongs to the month in which it was registered.
-2. The resolution clock starts at registration.
-3. Working hours are 10:00 AM to 5:30 PM, Monday to Saturday.
-4. Billing complaints are excluded from service performance measures.
-5. Complaints without a zone are reported under `Unallocated`.
-6. Records marked `TEST` are not treated as complaints.
-7. The same complaint logged through multiple channels is counted as one complaint.
-8. Percentages are displayed to one decimal place; regulatory returns use whole numbers.
-9. Reopened complaints retain their original registration time.
-10. Original raw files must never be modified.
-
-The resolution clock stopping point and other unresolved business rules will be finalised through client clarification.
-
-## 7. Core Functional Requirements
-
-### 7.1 Data Ingestion
+### 6.1 Data Ingestion
 
 - Load twelve monthly files independently.
 - Support loading months in any order.
@@ -148,10 +130,10 @@ The resolution clock stopping point and other unresolved business rules will be 
 - Maintain a run log for each ingestion.
 - Record file name, rows read, rows loaded, rows set aside and execution time.
 
-### 7.2 Data Validation
+### 6.2 Data Validation
 
 - Validate file structure and required columns.
-- Validate complaint categories and zones.
+- Validate complaint categories and service areas.
 - Check date and status consistency.
 - Identify invalid and inconsistent records.
 - Preserve rejected records with reason codes.
@@ -159,15 +141,15 @@ The resolution clock stopping point and other unresolved business rules will be 
 
   `Rows Read = Rows Loaded + Rows Set Aside`
 
-### 7.3 Analytical Data Organisation
+### 6.3 Analytical Data Organisation
 
 - Complaint fact table.
 - Category dimension.
-- Zone dimension.
+- Service-area dimension.
 - Calendar dimension.
 - Daily complaint summary table.
 
-### 7.4 Service Performance Measures
+### 6.4 Service Performance Measures
 
 - Registered complaints.
 - Resolved complaints.
@@ -181,29 +163,29 @@ The resolution clock stopping point and other unresolved business rules will be 
 
 Each measure will have one documented definition and one central calculation.
 
-### 7.5 Dashboard
+### 6.5 Dashboard
 
-The dashboard will provide:
+The dashboard is planned to provide:
 
 - Date filters.
 - Complaint category filters.
-- Zone filters.
-- Ranked zone table.
+- Service-area filters.
+- Ranked service-area table.
 - Daily complaint trends.
 - Backlog trends.
 - Service performance measures.
 
-### 7.6 Findings Report
+### 6.6 Findings Report
 
 The management report will contain:
 
 - No more than six charts.
 - No more than three recommendations.
-- Evidence-based analysis of leak repair performance.
-- A direct answer to the client's business question.
+- Evidence-based operational analysis.
+- A direct answer to the business question.
 - Relevant limitations and assumptions.
 
-## 8. Local Development Setup
+## 7. Local Development Setup
 
 ### Prerequisites
 
@@ -211,7 +193,7 @@ Install the following tools:
 
 - Python 3.11 or later.
 - Git.
-- Docker.
+- Docker (for container execution).
 
 ### Clone the Repository
 
@@ -265,61 +247,114 @@ python -m pip install -r requirements.txt
 python -m pip check
 ```
 
-## 9. Testing
+## 8. Running the Pipeline
 
-Automated tests will be maintained in the `tests/` directory.
+The project currently includes an initial pipeline entry-point stub.
+
+Run it with:
+
+```bash
+python pipeline.py
+```
+
+Expected output:
+
+```text
+CivicPulse Phase 1 pipeline started successfully.
+Pipeline stub executed. No errors.
+```
+
+**Current implementation note:** This is an initial execution stub. Production data ingestion, transformation and validation orchestration will be implemented in subsequent development stages.
+
+## 9. Docker Configuration
+
+A Dockerfile is included to define a Python 3.11-based application environment.
+
+Build the image:
+
+```bash
+docker build -t civicpulse-phase1 .
+```
+
+Run the container:
+
+```bash
+docker run --rm civicpulse-phase1
+```
+
+Docker image build and container execution should be verified in an environment with Docker Engine available.
+
+## 10. Testing
+
+Automated tests are maintained in the `tests/` directory.
 
 Run the test suite using:
 
 ```bash
-python -m pytest
+python -m pytest -v
 ```
 
-Tests will cover:
+Verify installed dependencies:
 
-- Data validation rules.
+```bash
+python -m pip check
+```
+
+### Initial Verification Results
+
+| Verification | Result |
+|---|---|
+| Python environment | Python 3.12.10 configured |
+| Pipeline stub | Executed successfully |
+| Pipeline exit status | 0 |
+| Pandera validation tests | 2 passed |
+| Dependency check | No broken requirements found |
+| Dockerfile | Added; image build verification pending |
+
+Further tests will cover:
+
 - Monthly ingestion.
 - Duplicate prevention.
 - Row accounting.
 - SQL transformations.
 - Service performance measures.
 - SLA calculations.
-- Dashboard-related functionality.
+- Dashboard functionality.
 
-## 10. GitHub Collaboration Workflow
+## 11. GitHub Collaboration Workflow
 
 The project follows a branch-based collaboration workflow.
 
-- Each team member works on an individual feature branch.
-- Direct commits to the `main` branch are not permitted.
-- All changes must be submitted through Pull Requests.
-- Pull Requests require review and approval.
-- Automated tests must run for every Pull Request.
-- Each member must contribute code through their own GitHub account.
+- Each team member works on an individual branch.
+- Direct commits to the `main` branch are avoided.
+- Changes are submitted through Pull Requests.
+- Pull Requests are reviewed before merging.
+- Automated tests are run through GitHub Actions.
+- Each member contributes through their own GitHub account.
 
-Example branch naming:
+### Proposed Team Branch Allocation
 
-```text
-feature/ingestion
-feature/validation
-feature/warehouse
-feature/metrics
-feature/dashboard
-```
+| Member | Feature Branch | Responsibility |
+|---|---|---|
+| Member 1 — Project Lead | `chore/project-setup` | Python environment, Dockerfile, pipeline stub and initial project setup |
+| Member 2 | `feat/data-ingestion` | Monthly data loading and ingestion logic |
+| Member 3 | `feat/data-validation` | Data quality checks, schema validation and validation tests |
+| Member 4 | `feat/analytics-dashboard` | Analytical metrics and Streamlit dashboard |
 
-## 11. Data Protection and Security
+Each member should commit and push changes to their assigned branch. Changes should be integrated into `main` through reviewed Pull Requests.
 
-Client data confidentiality is mandatory.
+## 12. Data Protection and Security
+
+Data confidentiality is mandatory.
 
 - Raw client data must never be committed to Git.
-- Consumer names and phone numbers must not appear outside raw files.
 - Personal information must not appear in dashboards, reports, logs or screenshots.
 - Credentials, passwords and API keys must never be committed.
 - Raw source files must never be modified manually.
 - Data corrections must be implemented through documented code-based rules.
 - Client documents and confidential materials must not be published in the repository.
 
-## 12. Project Acceptance Criteria
+## 13. Project Acceptance Criteria
 
 The project will be evaluated against the following acceptance requirements:
 
@@ -331,27 +366,40 @@ The project will be evaluated against the following acceptance requirements:
 6. Regulatory figures can be reproduced from loaded data.
 7. Previously filed regulatory returns remain unchanged after subsequent monthly loads.
 8. No personal data appears outside raw files.
-9. The pipeline can be rebuilt from raw files using one command.
-10. The client's business question is answered with verifiable evidence.
+9. The complete pipeline can be rebuilt from raw files using one command.
+10. The business question is answered with verifiable evidence.
 11. The client walkthrough and acceptance review are completed successfully.
 
-## 13. Development Status
+These are overall Phase 1 acceptance targets, not claims that all production features are already implemented.
 
-**Current status: Development in progress.**
+## 14. Development Status
 
-Completed initial setup activities:
+**Current status: Initial project setup completed; Phase 1 development in progress.**
 
-- GitHub repository created.
-- Python virtual environment configured.
+### Completed Setup Activities
+
+- GitHub repository established.
+- Individual project setup branch created.
+- Python 3.12.10 virtual environment configured.
 - Initial dependencies installed.
 - DuckDB and Parquet functional test completed.
-- Initial Pandera validation test completed.
-- Project directory structure created.
-- GitHub collaboration workflow initiated.
+- Initial Pandera validation tests completed.
+- Dockerfile added.
+- Pipeline entry-point stub implemented.
+- Pipeline execution verified successfully.
+- GitHub Actions workflow added.
+- Initial project setup changes committed and pushed.
 
-The production ingestion pipeline, analytical warehouse, centralised metrics, dashboard and final findings report remain under development.
+### Upcoming Development Activities
 
-## 14. Team Contributions
+- Monthly data ingestion implementation.
+- Data validation and rejected-row handling.
+- Analytical warehouse development.
+- Centralised service metrics.
+- Interactive dashboard development.
+- Final findings report and project review.
+
+## 15. Team Contributions
 
 Each team member's responsibilities, implementation work, Pull Requests, reviews and contributions will be documented as the project progresses.
 
