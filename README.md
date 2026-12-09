@@ -320,17 +320,6 @@ Further tests will cover:
 - SLA calculations.
 - Dashboard functionality.
 
-## 11. Data Protection and Security
-
-Data confidentiality is an important part of the project.
-
-- Raw client data must not be committed to Git.
-- Personal information must not appear in dashboards, reports, logs or screenshots.
-- Credentials, passwords and API keys must not be committed.
-- Raw source files must not be modified manually.
-- Data corrections must be implemented through documented code-based rules.
-- Confidential client documents must not be published in the repository.
-
 ## 12. Development Status
 
 **Current status: Initial project setup completed; Phase 1 development in progress.**
