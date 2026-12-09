@@ -63,7 +63,7 @@ Forecasting is planned for Release 2.0 and is not part of Phase 1.
 | Programming Language | Python 3.11+ |
 | Analytical Database | DuckDB |
 | Data Storage | Parquet |
-| Data Processing | Polars / Pandas |
+| Data Processing | Pandas |
 | Data Validation | Pandera |
 | Dashboard | Streamlit |
 | Visualization | Plotly |
@@ -87,8 +87,8 @@ CivicPulse-Phase1/
 ├── metrics/
 ├── notebooks/
 ├── pipeline/
-├── sql/
 │
+├── sql/
 ├── tests/
 │   └── test_validation.py
 │
@@ -110,7 +110,7 @@ CivicPulse-Phase1/
 | `notebooks/` | Exploratory data analysis |
 | `dashboard/` | Streamlit dashboard application |
 | `tests/` | Automated tests |
-| `data/` | Data storage; client data is excluded from Git |
+| `data/` | Data storage |
 | `docs/` | Project documentation |
 | `.github/workflows/` | GitHub Actions automation |
 | `pipeline.py` | Initial pipeline entry point |
@@ -120,7 +120,7 @@ CivicPulse-Phase1/
 
 Some directories are reserved for upcoming implementation and may remain empty until their respective features are developed.
 
-## 6. Core Functional Requirements
+## 6. Core Functional Components
 
 ### 6.1 Data Ingestion
 
@@ -189,8 +189,6 @@ The management report will contain:
 
 ### Prerequisites
 
-Install the following tools:
-
 - Python 3.11 or later.
 - Git.
 - Docker (for container execution).
@@ -251,7 +249,7 @@ python -m pip check
 
 The project currently includes an initial pipeline entry-point stub.
 
-Run it with:
+Run it using:
 
 ```bash
 python pipeline.py
@@ -264,37 +262,37 @@ CivicPulse Phase 1 pipeline started successfully.
 Pipeline stub executed. No errors.
 ```
 
-**Current implementation note:** This is an initial execution stub. Production data ingestion, transformation and validation orchestration will be implemented in subsequent development stages.
+**Implementation status:** This is an initial execution stub. Production data ingestion, transformation and validation orchestration will be implemented in subsequent development stages.
 
 ## 9. Docker Configuration
 
 A Dockerfile is included to define a Python 3.11-based application environment.
 
-Build the image:
+### Build the Docker Image
 
 ```bash
 docker build -t civicpulse-phase1 .
 ```
 
-Run the container:
+### Run the Container
 
 ```bash
 docker run --rm civicpulse-phase1
 ```
 
-Docker image build and container execution should be verified in an environment with Docker Engine available.
+Docker image build and container execution have been successfully verified.
 
 ## 10. Testing
 
 Automated tests are maintained in the `tests/` directory.
 
-Run the test suite using:
+### Run Tests
 
 ```bash
 python -m pytest -v
 ```
 
-Verify installed dependencies:
+### Verify Dependencies
 
 ```bash
 python -m pip check
@@ -309,7 +307,8 @@ python -m pip check
 | Pipeline exit status | 0 |
 | Pandera validation tests | 2 passed |
 | Dependency check | No broken requirements found |
-| Dockerfile | Added; image build verification pending |
+| Docker image build | Successful |
+| Docker container execution | Successful |
 
 Further tests will cover:
 
@@ -321,65 +320,24 @@ Further tests will cover:
 - SLA calculations.
 - Dashboard functionality.
 
-## 11. GitHub Collaboration Workflow
+## 11. Data Protection and Security
 
-The project follows a branch-based collaboration workflow.
+Data confidentiality is an important part of the project.
 
-- Each team member works on an individual branch.
-- Direct commits to the `main` branch are avoided.
-- Changes are submitted through Pull Requests.
-- Pull Requests are reviewed before merging.
-- Automated tests are run through GitHub Actions.
-- Each member contributes through their own GitHub account.
-
-### Proposed Team Branch Allocation
-
-| Member | Feature Branch | Responsibility |
-|---|---|---|
-| Member 1 — Project Lead | `chore/project-setup` | Python environment, Dockerfile, pipeline stub and initial project setup |
-| Member 2 | `feat/data-ingestion` | Monthly data loading and ingestion logic |
-| Member 3 | `feat/data-validation` | Data quality checks, schema validation and validation tests |
-| Member 4 | `feat/analytics-dashboard` | Analytical metrics and Streamlit dashboard |
-
-Each member should commit and push changes to their assigned branch. Changes should be integrated into `main` through reviewed Pull Requests.
-
-## 12. Data Protection and Security
-
-Data confidentiality is mandatory.
-
-- Raw client data must never be committed to Git.
+- Raw client data must not be committed to Git.
 - Personal information must not appear in dashboards, reports, logs or screenshots.
-- Credentials, passwords and API keys must never be committed.
-- Raw source files must never be modified manually.
+- Credentials, passwords and API keys must not be committed.
+- Raw source files must not be modified manually.
 - Data corrections must be implemented through documented code-based rules.
-- Client documents and confidential materials must not be published in the repository.
+- Confidential client documents must not be published in the repository.
 
-## 13. Project Acceptance Criteria
-
-The project will be evaluated against the following acceptance requirements:
-
-1. All twelve monthly files are accounted for.
-2. Every file satisfies the row-accounting condition.
-3. Repeated monthly loads do not change the results.
-4. Dashboard figures can be reproduced using SQL queries.
-5. Complaint and incident counts can be verified.
-6. Regulatory figures can be reproduced from loaded data.
-7. Previously filed regulatory returns remain unchanged after subsequent monthly loads.
-8. No personal data appears outside raw files.
-9. The complete pipeline can be rebuilt from raw files using one command.
-10. The business question is answered with verifiable evidence.
-11. The client walkthrough and acceptance review are completed successfully.
-
-These are overall Phase 1 acceptance targets, not claims that all production features are already implemented.
-
-## 14. Development Status
+## 12. Development Status
 
 **Current status: Initial project setup completed; Phase 1 development in progress.**
 
 ### Completed Setup Activities
 
 - GitHub repository established.
-- Individual project setup branch created.
 - Python 3.12.10 virtual environment configured.
 - Initial dependencies installed.
 - DuckDB and Parquet functional test completed.
@@ -387,6 +345,7 @@ These are overall Phase 1 acceptance targets, not claims that all production fea
 - Dockerfile added.
 - Pipeline entry-point stub implemented.
 - Pipeline execution verified successfully.
+- Docker image build and container execution verified.
 - GitHub Actions workflow added.
 - Initial project setup changes committed and pushed.
 
@@ -398,12 +357,6 @@ These are overall Phase 1 acceptance targets, not claims that all production fea
 - Centralised service metrics.
 - Interactive dashboard development.
 - Final findings report and project review.
-
-## 15. Team Contributions
-
-Each team member's responsibilities, implementation work, Pull Requests, reviews and contributions will be documented as the project progresses.
-
-All members are expected to understand the overall project and demonstrate their individual contributions during the final review.
 
 ---
 
