@@ -155,9 +155,9 @@ cython_debug/
 # ==========================================
 # CivicPulse - Client Data Protection
 # ==========================================
-data/raw/
-data/clean/
-data/processed/
+/data/raw/
+/data/clean/
+/data/processed/
 
 # Local databases and data exports
 *.duckdb
@@ -169,7 +169,6 @@ data/processed/
 # ==========================================
 .streamlit/secrets.toml
 .streamlit/secrets/
-.streamlit/config.toml
 
 # Certificates and private keys
 *.pem
@@ -218,4 +217,3 @@ activemq-data/
 *.sage.py
 
 # Streamlit
-.streamlit/secrets.toml
