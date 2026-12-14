@@ -82,19 +82,30 @@ CivicPulse-Phase1/
 │       └── ci.yml
 │
 ├── dashboard/
-├── data/
+│   └── app.py
+├── data/                              # Local only (gitignored for client data protection)
+│   ├── raw/                           # Monthly KJSL CSVs & KJSL_complaints_targets.csv
+│   └── processed/
+│       └── civicpulse.duckdb          # Local DuckDB staging & run-log database
 ├── docs/
+│   ├── Client Questions.docx
+│   ├── design.docx
+│   └── README.md
 ├── metrics/
 ├── notebooks/
 ├── pipeline/
+│   ├── __init__.py
+│   ├── ingest.py                      # DuckDB monthly CSV loader & run-log accounting
+│   └── validate.py                    # Data validation module (placeholder pending PR merge)
 │
 ├── sql/
 ├── tests/
-│   └── test_validation.py
+│   ├── test_ingest.py                 # Ingestion, duplicate-load, and row-accounting tests
+│   └── test_validation.py             # Pandera validation schema tests
 │
 ├── Dockerfile
 ├── Makefile
-├── pipeline.py
+├── pipeline.py                        # Pipeline CLI entry point (--file, --db, --force)
 ├── requirements.txt
 ├── .gitignore
 └── README.md
@@ -104,19 +115,21 @@ CivicPulse-Phase1/
 
 | Directory / File | Responsibility |
 |---|---|
-| `pipeline/` | Data ingestion and validation modules |
-| `sql/` | SQL queries and analytical transformations |
-| `metrics/` | Centralised service performance calculations |
-| `notebooks/` | Exploratory data analysis |
-| `dashboard/` | Streamlit dashboard application |
-| `tests/` | Automated tests |
-| `data/` | Data storage |
-| `docs/` | Project documentation |
-| `.github/workflows/` | GitHub Actions automation |
-| `pipeline.py` | Initial pipeline entry point |
+| `pipeline/` | Data ingestion (`ingest.py`) and validation (`validate.py`) modules |
+| `sql/` | SQL queries and analytical transformations (upcoming) |
+| `metrics/` | Centralised service performance calculations (upcoming) |
+| `notebooks/` | Exploratory data analysis (upcoming) |
+| `dashboard/` | Streamlit dashboard application (`app.py`, upcoming) |
+| `tests/` | Automated ingestion and validation tests (`pytest`) |
+| `data/` | Local gitignored data storage (`data/raw/` CSVs and `data/processed/civicpulse.duckdb`) |
+| `docs/` | Project documentation and schema design |
+| `.github/workflows/` | GitHub Actions CI automation |
+| `pipeline.py` | Pipeline CLI entry point (`--file`, `--db`, `--force`) |
 | `Dockerfile` | Python container configuration |
 | `requirements.txt` | Python dependencies |
 | `Makefile` | Common development commands |
+
+> **Client Data Protection:** `/data/raw/`, `/data/clean/`, `/data/processed/`, `*.duckdb`, and `*.parquet` are excluded in `.gitignore`. Never commit or push raw client CSVs or DuckDB files to GitHub.
 
 Some directories are reserved for upcoming implementation and may remain empty until their respective features are developed.
 
@@ -245,24 +258,46 @@ python -m pip install -r requirements.txt
 python -m pip check
 ```
 
-## 8. Running the Pipeline
+## 8. Running the Pipeline (What to Do)
 
-The project currently includes an initial pipeline entry-point stub.
+### Step 1: Stage Client Files Locally (Gitignored)
 
-Run it using:
+Place the monthly KJSL complaint CSV files (`KJSL_complaints_YYYY_MM.csv`) and `KJSL_complaints_targets.csv` inside `data/raw/`. Because `/data/raw/` and `/data/processed/` are excluded in `.gitignore`, raw consumer data and generated DuckDB files stay local on your machine.
+
+### Step 2: Load One Monthly File into DuckDB
+
+Run a single command via `pipeline.py` (or `python -m pipeline.ingest`):
 
 ```bash
-python pipeline.py
+python pipeline.py --file data/raw/KJSL_complaints_2025_11.csv
 ```
 
-Expected output:
+Optional flags:
 
-```text
-CivicPulse Phase 1 pipeline started successfully.
-Pipeline stub executed. No errors.
+- `--db <path>`: Target DuckDB file (default: `data/processed/civicpulse.duckdb`).
+- `--force`: Replace previously loaded rows for the same `source_file` instead of skipping.
+
+Running `python pipeline.py` with no `--file` argument prints usage guidance and exits with status `0`.
+
+### Step 3: How Ingestion & Row Accounting Work
+
+For each monthly CSV file, `pipeline/ingest.py`:
+
+1. Reads all 11 CSV columns as `VARCHAR` strings (`dtype=str`) so original date strings and phone/ID formatting are preserved without silent coercion.
+2. Checks `ingestion_run_log` using the file name and SHA-256 `file_hash`. If already loaded (and `--force` is not set), it records a `SKIPPED_DUPLICATE` log row (`0/0/0`) without duplicating data.
+3. Validates rows via `pipeline.validate.validate_complaints` when present (falling back to the matching built-in validator in `pipeline/ingest.py`), separating valid records from rejected records with `reason_codes`.
+4. Persists all tables atomically in a single DuckDB transaction:
+   - `raw_complaints`: Valid source rows + `source_file`, `source_row_num`, `loaded_at`.
+   - `rejected_complaints`: Set-aside source rows + JSON `reason_codes`, `source_file`, `source_row_num`, `loaded_at`.
+   - `ingestion_run_log`: One row per run recording `run_id`, `file_name`, `file_hash`, `rows_read`, `rows_loaded`, `rows_set_aside`, `accounting_reconciled`, `status`, `execution_time_sec`, and `loaded_at`, enforcing `rows_read == rows_loaded + rows_set_aside`.
+
+### Step 4: Verify DuckDB Output & Run Log (PII-Safe)
+
+Inspect the aggregate counts and run log without printing consumer personal information:
+
+```bash
+python -c "import duckdb; conn = duckdb.connect('data/processed/civicpulse.duckdb', read_only=True); print('raw:', conn.execute('SELECT COUNT(*) FROM raw_complaints').fetchone()[0]); print('rejected:', conn.execute('SELECT COUNT(*) FROM rejected_complaints').fetchone()[0]); print('log:', conn.execute('SELECT file_name, rows_read, rows_loaded, rows_set_aside, accounting_reconciled, status, execution_time_sec FROM ingestion_run_log').fetchall())"
 ```
-
-**Implementation status:** This is an initial execution stub. Production data ingestion, transformation and validation orchestration will be implemented in subsequent development stages.
 
 ## 9. Docker Configuration
 
@@ -298,54 +333,43 @@ python -m pytest -v
 python -m pip check
 ```
 
-### Initial Verification Results
+### Verification Results
 
 | Verification | Result |
 |---|---|
-| Python environment | Python 3.12.10 configured |
-| Pipeline stub | Executed successfully |
-| Pipeline exit status | 0 |
-| Pandera validation tests | 2 passed |
-| Dependency check | No broken requirements found |
-| Docker image build | Successful |
-| Docker container execution | Successful |
+| Python environment | `.venv` configured (Python 3.11+) |
+| Pipeline CLI (`pipeline.py`) | Executed successfully (exit status `0`) |
+| Single-file ingestion (`KJSL_complaints_2025_11.csv`) | `2101` read = `2068` loaded + `33` set aside (`CLOSE_BEFORE_REG`) |
+| Automated tests (`python -m pytest -v`) | `8 passed` (`6` ingestion tests, `2` Pandera validation tests) |
+| Dependency check (`python -m pip check`) | No broken requirements found |
 
 Further tests will cover:
 
-- Monthly ingestion.
-- Duplicate prevention.
-- Row accounting.
-- SQL transformations.
-- Service performance measures.
-- SLA calculations.
+- Multi-month batch ingestion (all 12 monthly files).
+- SQL star-schema transformations (`fact_complaints`, `fact_incidents`, `dim_*`).
+- Service performance measures and SLA calculations.
 - Dashboard functionality.
 
 ## 12. Development Status
 
-**Current status: Initial project setup completed; Phase 1 development in progress.**
+**Current status: Single-file monthly ingestion with DuckDB run-log tracking implemented; warehouse, metrics, and dashboard development in progress.**
 
-### Completed Setup Activities
+### Completed Activities
 
-- GitHub repository established.
-- Python 3.12.10 virtual environment configured.
-- Initial dependencies installed.
-- DuckDB and Parquet functional test completed.
-- Initial Pandera validation tests completed.
-- Dockerfile added.
-- Pipeline entry-point stub implemented.
-- Pipeline execution verified successfully.
-- Docker image build and container execution verified.
-- GitHub Actions workflow added.
-- Initial project setup changes committed and pushed.
+- GitHub repository, `.gitignore` client data protection, and GitHub Actions CI workflow established.
+- Python virtual environment, dependencies, Dockerfile, and initial Pandera validation tests configured.
+- DuckDB single-file monthly ingestion implemented in `pipeline/ingest.py` (`raw_complaints`, `rejected_complaints`, `ingestion_run_log`).
+- CLI entry point wired in `pipeline.py` (`--file`, `--db`, `--force`) with SHA-256 duplicate-load prevention and `rows_read == rows_loaded + rows_set_aside` enforcement.
+- Ingestion unit and integration tests added in `tests/test_ingest.py` and verified end-to-end on November 2025 data.
 
 ### Upcoming Development Activities
 
-- Monthly data ingestion implementation.
-- Data validation and rejected-row handling.
-- Analytical warehouse development.
-- Centralised service metrics.
-- Interactive dashboard development.
-- Final findings report and project review.
+- Multi-month orchestration across all 12 monthly exports and `KJSL_complaints_targets.csv`.
+- Merging the full `pipeline/validate.py` validation engine and removing the temporary fallback in `pipeline/ingest.py`.
+- Analytical star-schema warehouse development (`sql/`).
+- Centralised service metrics (`metrics/`).
+- Interactive Streamlit dashboard (`dashboard/app.py`).
+- Final management findings report and project review.
 
 ---
 
