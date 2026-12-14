@@ -1,0 +1,26 @@
+
+# CivicPulse Phase 1 - Core Dependencies
+
+# Data processing
+pandas
+polars
+numpy
+pyarrow
+
+# Analytical database
+duckdb
+
+# Data validation
+pandera
+
+# Dashboard
+streamlit
+
+# Visualization
+plotly
+
+# Testing
+pytest
+
+# Configuration and utilities
+python-dotenv
