@@ -372,39 +372,46 @@ Further tests will cover:
 - Final management findings report and project review.
 
 ---
-1. Database and Storage
-Reviewed the CivicPulse DuckDB database structure.
+### 13. Database and Storage
+-Reviewed the CivicPulse DuckDB database structure.
 Worked on understanding the complaint data storage requirements.
-Worked with the following ingestion-related tables:
-raw_complaints
-rejected_complaints
-ingestion_run_log
-Prepared database schema documentation covering table structures and columns.
-2. Repeat-Load Testing
-Developed a Pytest test to verify monthly CSV ingestion behaviour.
+-Worked with the following ingestion-related tables:
+-raw_complaints
+-rejected_complaints
+-ingestion_run_log
+-Prepared database schema documentation covering table structures and columns.
+### 13.1.Repeat-Load Testing
+-Developed a Pytest test to verify monthly CSV ingestion behaviour.
 The test covers three scenarios:
-First Load: Loads the CSV file and verifies the LOADED status.
-Second Load: Attempts to load the same file again and verifies the SKIPPED_DUPLICATE status.
-How to Run the Repeat-Load Test
-Activate the Python virtual environment:
-.\.venv\Scripts\Activate.ps1
-Run the repeat-load test:
-py -3.11 -m pytest -v -s tests/test_repeat_load.py
-Expected Test Results
-The test checks whether the same monthly complaint CSV file can be loaded without creating duplicate records.
-Test|Expected Status|Expected Database Rows
-First Load|LOADED|3
-Second Load|SKIPPED_DUPLICATE|3
-3. Test Validations
-Rows read, rows loaded, and rows set aside.
-Row accounting reconciliation.
-Duplicate-load prevention.
-Final database row count after force reload.
-4. Current Status
-Database schema documentation prepared.
-Repeat-load test implemented.
-First-load and duplicate-load scenarios tested.
-Force-reload scenario included.
+### First Load: 
+-Loads the CSV file and verifies the LOADED status.
+### Second Load:
+- Attempts to load the same file again and verifies the SKIPPED_DUPLICATE status.
+### How to Run the Repeat-Load Test
+### Activate the Python virtual environment:
+
+```.\.venv\Scripts\Activate.ps1```
+
+### Run the repeat-load test:
+
+```py -3.11 -m pytest -v -s tests/test_repeat_load.py```
+### 13.2 Expected Test Results
+
+|Test Scenario|Expected Status|Expected Database Rows
+|---|---|
+|First Load|LOADED|3|
+|Second Load|SKIPPED_DUPLICATE|3|
+
+### 13.3 Test Validations
+-Verified rows read, rows loaded, and rows set aside.
+-Checked row accounting reconciliation.
+-Verified duplicate-load prevention.
+-Checked the final database row count after force reload.
+### 13.4 Current Status
+-Database schema documentation prepared.
+-Repeat-load test implemented.
+-First-load and duplicate-load scenarios tested.
+-Force-reload scenario included.
 **CivicPulse Phase 1 — Data Foundation and Service Analytics**
 
 *LogicVeda Technologies | Internship Project | December 2026*
