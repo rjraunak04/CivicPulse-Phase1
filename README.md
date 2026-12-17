@@ -385,6 +385,16 @@ Developed a Pytest test to verify monthly CSV ingestion behaviour.
 The test covers three scenarios:
 First Load: Loads the CSV file and verifies the LOADED status.
 Second Load: Attempts to load the same file again and verifies the SKIPPED_DUPLICATE status.
+How to Run the Repeat-Load Test
+Activate the Python virtual environment:
+.\.venv\Scripts\Activate.ps1
+Run the repeat-load test:
+py -3.11 -m pytest -v -s tests/test_repeat_load.py
+Expected Test Results
+The test checks whether the same monthly complaint CSV file can be loaded without creating duplicate records.
+Test|Expected Status|Expected Database Rows
+First Load|LOADED|3
+Second Load|SKIPPED_DUPLICATE|3
 3. Test Validations
 Rows read, rows loaded, and rows set aside.
 Row accounting reconciliation.
