@@ -20,24 +20,15 @@ def _load_pipeline_cli():
 
 def _write_sample_csv(path: Path, rows: list[dict[str, str]]) -> Path:
     columns = [
-        "COMP_NO",
-        "REG_DT",
-        "CLOSE_DT",
-        "COMP_TYPE",
-        "ZONE",
-        "STATUS",
-        "SOURCE",
-        "CONSUMER",
-        "MOBILE",
-        "LOCALITY",
+        "COMP_NO", "REG_DT", "CLOSE_DT", "COMP_TYPE", "ZONE",
+        "STATUS", "SOURCE", "CONSUMER", "MOBILE", "LOCALITY",
         "RESOLVED_DT",
     ]
-    df = pd.DataFrame(rows, columns=columns)
-    df.to_csv(path, index=False)
+    pd.DataFrame(rows, columns=columns).to_csv(path, index=False)
     return path
 
 
-def _sample_rows() -> list[dict[str, str]]:
+def _sample_rows():
     return [
         {
             "COMP_NO": "KJ0001",
@@ -94,8 +85,10 @@ def _sample_rows() -> list[dict[str, str]]:
     ]
 
 
-def test_ingest_loads_valid_and_sets_aside_invalid_with_run_log(tmp_path: Path):
-    csv_path = _write_sample_csv(tmp_path / "KJSL_test_2025_11.csv", _sample_rows())
+def test_ingest_loads_valid_and_persists_rejections_with_run_log(tmp_path):
+    csv_path = _write_sample_csv(
+        tmp_path / "KJSL_test_2025_11.csv", _sample_rows()
+    )
     db_path = tmp_path / "test_civicpulse.duckdb"
 
     result = ingest_monthly_file(csv_path, db_path=db_path)
@@ -105,27 +98,40 @@ def test_ingest_loads_valid_and_sets_aside_invalid_with_run_log(tmp_path: Path):
     assert result["rows_loaded"] == 2
     assert result["rows_set_aside"] == 2
     assert result["accounting_reconciled"] is True
-    assert result["rows_read"] == result["rows_loaded"] + result["rows_set_aside"]
 
     with duckdb.connect(str(db_path)) as conn:
-        raw_count = conn.execute("SELECT COUNT(*) FROM raw_complaints").fetchone()[0]
-        rej_rows = conn.execute(
-            "SELECT COMP_NO, reason_codes FROM rejected_complaints ORDER BY source_row_num"
-        ).fetchall()
-        log_rows = conn.execute(
-            "SELECT file_name, rows_read, rows_loaded, rows_set_aside, accounting_reconciled, status "
-            "FROM ingestion_run_log"
-        ).fetchall()
+        raw_count = conn.execute(
+            "SELECT COUNT(*) FROM raw_complaints"
+        ).fetchone()[0]
+
+        rejected = conn.execute("""
+            SELECT r.COMP_NO, r.source_row_number, rr.reason_code
+            FROM rejected_records r
+            JOIN rejection_reasons rr USING (reject_id)
+            ORDER BY r.source_row_number, rr.reason_code
+        """).fetchall()
+
+        log_rows = conn.execute("""
+            SELECT file_name, rows_read, rows_loaded, rows_set_aside,
+                   accounting_reconciled, status
+            FROM ingestion_run_log
+        """).fetchall()
 
     assert raw_count == 2
-    assert len(rej_rows) == 2
-    assert "MISSING_COMP_NO" in json.loads(rej_rows[0][1])
-    assert "CLOSE_BEFORE_REG" in json.loads(rej_rows[1][1])
-    assert log_rows == [("KJSL_test_2025_11.csv", 4, 2, 2, True, "LOADED")]
+    assert len(rejected) == 2
+    assert rejected[0][0] is None
+    assert rejected[0][2] == "MISSING_COMP_NO"
+    assert rejected[1][0] == "KJ0004"
+    assert rejected[1][2] == "CLOSE_BEFORE_REG"
+    assert log_rows == [
+        ("KJSL_test_2025_11.csv", 4, 2, 2, True, "LOADED")
+    ]
 
 
-def test_ingest_prevents_duplicate_load_and_supports_force(tmp_path: Path):
-    csv_path = _write_sample_csv(tmp_path / "KJSL_dup_2025_11.csv", _sample_rows())
+def test_ingest_prevents_duplicate_load_and_supports_force(tmp_path):
+    csv_path = _write_sample_csv(
+        tmp_path / "KJSL_dup_2025_11.csv", _sample_rows()
+    )
     db_path = tmp_path / "test_dup.duckdb"
 
     first = ingest_monthly_file(csv_path, db_path=db_path)
@@ -141,45 +147,63 @@ def test_ingest_prevents_duplicate_load_and_supports_force(tmp_path: Path):
     assert third["status"] == "LOADED"
 
     with duckdb.connect(str(db_path)) as conn:
-        raw_count = conn.execute("SELECT COUNT(*) FROM raw_complaints").fetchone()[0]
-        rej_count = conn.execute("SELECT COUNT(*) FROM rejected_complaints").fetchone()[0]
-        log_count = conn.execute("SELECT COUNT(*) FROM ingestion_run_log").fetchone()[0]
+        raw_count = conn.execute(
+            "SELECT COUNT(*) FROM raw_complaints"
+        ).fetchone()[0]
+        rejected_count = conn.execute(
+            "SELECT COUNT(*) FROM rejected_records"
+        ).fetchone()[0]
+        reason_count = conn.execute(
+            "SELECT COUNT(*) FROM rejection_reasons"
+        ).fetchone()[0]
+        log_count = conn.execute(
+            "SELECT COUNT(*) FROM ingestion_run_log"
+        ).fetchone()[0]
 
     assert raw_count == 2
-    assert rej_count == 2
+    assert rejected_count == 2
+    assert reason_count == 2
     assert log_count == 3
 
 
-def test_ingest_preserves_raw_string_values(tmp_path: Path):
-    csv_path = _write_sample_csv(tmp_path / "KJSL_strings.csv", [_sample_rows()[0]])
+def test_ingest_preserves_raw_string_values(tmp_path):
+    csv_path = _write_sample_csv(
+        tmp_path / "KJSL_strings.csv", [_sample_rows()[0]]
+    )
     db_path = tmp_path / "test_strings.duckdb"
 
     ingest_monthly_file(csv_path, db_path=db_path)
 
     with duckdb.connect(str(db_path)) as conn:
-        row = conn.execute(
-            "SELECT COMP_NO, REG_DT, MOBILE, RESOLVED_DT FROM raw_complaints"
-        ).fetchone()
+        row = conn.execute("""
+            SELECT COMP_NO, REG_DT, MOBILE, RESOLVED_DT
+            FROM raw_complaints
+        """).fetchone()
 
     assert row == ("KJ0001", "10-11-2025 09:00", "0000000001", None)
 
 
-def test_ingest_missing_required_column_raises(tmp_path: Path):
+def test_ingest_missing_required_column_raises(tmp_path):
     bad_csv = tmp_path / "bad.csv"
     pd.DataFrame({"COMP_NO": ["KJ1"]}).to_csv(bad_csv, index=False)
-    db_path = tmp_path / "test_bad.duckdb"
 
     with pytest.raises(ValueError, match="Missing expected source columns"):
-        ingest_monthly_file(bad_csv, db_path=db_path)
+        ingest_monthly_file(
+            bad_csv, db_path=tmp_path / "test_bad.duckdb"
+        )
 
 
-def test_pipeline_cli_single_command_and_no_args(tmp_path: Path, capsys):
+def test_pipeline_cli_single_command_and_no_args(tmp_path, capsys):
     pipeline_cli = _load_pipeline_cli()
-    csv_path = _write_sample_csv(tmp_path / "KJSL_cli.csv", _sample_rows())
+    csv_path = _write_sample_csv(
+        tmp_path / "KJSL_cli.csv", _sample_rows()
+    )
     db_path = tmp_path / "test_cli.duckdb"
 
     assert pipeline_cli.main([]) == 0
-    assert pipeline_cli.main(["--file", str(csv_path), "--db", str(db_path)]) == 0
+    assert pipeline_cli.main([
+        "--file", str(csv_path), "--db", str(db_path)
+    ]) == 0
 
     output = capsys.readouterr().out
     assert "Status: LOADED" in output
@@ -187,25 +211,53 @@ def test_pipeline_cli_single_command_and_no_args(tmp_path: Path, capsys):
     assert "0000000001" not in output
 
     with duckdb.connect(str(db_path)) as conn:
-        log_row = conn.execute(
-            "SELECT rows_read, rows_loaded, rows_set_aside FROM ingestion_run_log"
-        ).fetchone()
+        log_row = conn.execute("""
+            SELECT rows_read, rows_loaded, rows_set_aside
+            FROM ingestion_run_log
+        """).fetchone()
+
     assert log_row == (4, 2, 2)
 
 
 def test_format_run_summary_excludes_pii():
-    summary = format_run_summary(
-        {
-            "file_name": "sample.csv",
-            "status": "LOADED",
-            "rows_read": 10,
-            "rows_loaded": 9,
-            "rows_set_aside": 1,
-            "accounting_reconciled": True,
-            "execution_time_sec": 0.12,
-            "db_path": "data/processed/civicpulse.duckdb",
-            "reason_counts": {"MISSING_COMP_NO": 1},
-        }
-    )
+    summary = format_run_summary({
+        "file_name": "sample.csv",
+        "status": "LOADED",
+        "rows_read": 10,
+        "rows_loaded": 9,
+        "rows_set_aside": 1,
+        "accounting_reconciled": True,
+        "execution_time_sec": 0.12,
+        "db_path": "data/processed/civicpulse.duckdb",
+        "reason_counts": {"MISSING_COMP_NO": 1},
+    })
+
     assert "Rows read: 10" in summary
     assert "Accounting reconciled: True" in summary
+    assert "CONSUMER" not in summary
+    assert "MOBILE" not in summary
+
+
+def test_rejected_records_exclude_pii_and_preserve_csv_line_numbers(tmp_path):
+    csv_path = _write_sample_csv(
+        tmp_path / "KJSL_privacy.csv", _sample_rows()
+    )
+    db_path = tmp_path / "test_privacy.duckdb"
+
+    ingest_monthly_file(csv_path, db_path=db_path)
+
+    with duckdb.connect(str(db_path)) as conn:
+        columns = [
+            row[1] for row in conn.execute(
+                "PRAGMA table_info('rejected_records')"
+            ).fetchall()
+        ]
+        source_rows = conn.execute("""
+            SELECT source_row_number
+            FROM rejected_records
+            ORDER BY source_row_number
+        """).fetchall()
+
+    assert "CONSUMER" not in columns
+    assert "MOBILE" not in columns
+    assert [row[0] for row in source_rows] == [4, 5]
