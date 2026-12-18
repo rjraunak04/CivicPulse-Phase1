@@ -2,10 +2,13 @@
 
 **Data Foundation and Service Analytics Platform**
 
-**Project:** CivicPulse  
-**Release:** Phase 1 — v1.0.0  
-**Organisation:** LogicVeda Technologies  
-**Project Period:** December 2026
+| Project Detail | Information |
+|---|---|
+| Project | CivicPulse |
+| Release | Phase 1 — v1.0.0 |
+| Organisation | LogicVeda Technologies |
+| Project Period | December 2026 |
+| Client Use Case | Kshipra Jal Seva Limited |
 
 ---
 
@@ -13,7 +16,7 @@
 
 CivicPulse Phase 1 focuses on establishing a reliable data foundation and service analytics platform for a service operations use case.
 
-The project aims to organise monthly complaint register exports, establish consistent data quality checks, define analytical data structures, calculate service performance measures, and provide operational insights through an interactive dashboard and management findings report.
+The project organises monthly complaint register exports, establishes consistent data quality checks, maintains rejected-record information, and prepares a foundation for analytical data structures, service performance measures, and operational dashboards.
 
 The primary business objective is to identify service areas that frequently miss repair targets and assess how operational performance changes over the twelve-month reporting period.
 
@@ -22,7 +25,7 @@ The primary business objective is to identify service areas that frequently miss
 The main objectives of Phase 1 are:
 
 - Establish a reliable and reproducible data ingestion process.
-- Validate complaint records and maintain rejected-row information.
+- Validate complaint records and maintain rejected-record information.
 - Organise complaint data into analytical fact and dimension tables.
 - Define service performance measures consistently.
 - Analyse complaint resolution time and SLA compliance.
@@ -37,7 +40,7 @@ The main objectives of Phase 1 are:
 
 - Twelve monthly complaint files covering November 2025 to October 2026.
 - Monthly data ingestion and duplicate prevention.
-- Data quality checks and rejected-row handling.
+- Data quality checks and rejected-record handling.
 - Analytical warehouse development.
 - Incident identification and analysis.
 - SLA target and resolution-time analysis.
@@ -64,7 +67,7 @@ Forecasting is planned for Release 2.0 and is not part of Phase 1.
 | Analytical Database | DuckDB |
 | Data Storage | Parquet |
 | Data Processing | Pandas |
-| Data Validation | Pandera |
+| Data Validation | Python validation module |
 | Dashboard | Streamlit |
 | Visualization | Plotly |
 | Testing | Pytest |
@@ -83,78 +86,130 @@ CivicPulse-Phase1/
 │
 ├── dashboard/
 │   └── app.py
-├── data/                              # Local only (gitignored for client data protection)
-│   ├── raw/                           # Monthly KJSL CSVs & KJSL_complaints_targets.csv
-│   └── processed/
-│       └── civicpulse.duckdb          # Local DuckDB staging & run-log database
+│
+├── data/                          # Local-only data
+│   ├── raw/                       # Monthly source CSV files
+│   ├── clean/
+│   └── processed/                 # DuckDB database and outputs
+│
 ├── docs/
 │   ├── Client Questions.docx
 │   ├── design.docx
 │   └── README.md
+│
 ├── metrics/
 ├── notebooks/
+│
 ├── pipeline/
 │   ├── __init__.py
-│   ├── ingest.py                      # DuckDB monthly CSV loader & run-log accounting
-│   └── validate.py                    # Data validation module (placeholder pending PR merge)
+│   ├── ingest.py                  # Monthly ingestion and accounting
+│   ├── validate.py                # Complaint validation
+│   └── rejects.py                 # Rejection persistence
 │
 ├── sql/
+│
 ├── tests/
-│   ├── test_ingest.py                 # Ingestion, duplicate-load, and row-accounting tests
-│   └── test_validation.py             # Pandera validation schema tests
+│   ├── test_ingest.py
+│   ├── test_repeat_load.py
+│   ├── test_rejects.py
+│   └── test_validation.py
 │
 ├── Dockerfile
 ├── Makefile
-├── pipeline.py                        # Pipeline CLI entry point (--file, --db, --force)
+├── pipeline.py                    # Pipeline CLI
 ├── requirements.txt
-├── .gitignore
-└── README.md
+└── .gitignore
 ```
+
+Some directories are reserved for upcoming implementation and may remain empty until their respective features are developed.
 
 ### Directory Responsibilities
 
 | Directory / File | Responsibility |
 |---|---|
-| `pipeline/` | Data ingestion (`ingest.py`) and validation (`validate.py`) modules |
-| `sql/` | SQL queries and analytical transformations (upcoming) |
-| `metrics/` | Centralised service performance calculations (upcoming) |
-| `notebooks/` | Exploratory data analysis (upcoming) |
-| `dashboard/` | Streamlit dashboard application (`app.py`, upcoming) |
-| `tests/` | Automated ingestion and validation tests (`pytest`) |
-| `data/` | Local gitignored data storage (`data/raw/` CSVs and `data/processed/civicpulse.duckdb`) |
+| `pipeline/` | Monthly ingestion, validation and rejection persistence |
+| `pipeline.py` | Pipeline CLI entry point |
+| `tests/` | Automated ingestion, validation and repeat-load tests |
+| `data/` | Local data storage |
+| `sql/` | SQL queries and analytical transformations |
+| `metrics/` | Centralised service performance calculations |
+| `notebooks/` | Exploratory data analysis |
+| `dashboard/` | Streamlit dashboard |
 | `docs/` | Project documentation and schema design |
 | `.github/workflows/` | GitHub Actions CI automation |
-| `pipeline.py` | Pipeline CLI entry point (`--file`, `--db`, `--force`) |
 | `Dockerfile` | Python container configuration |
 | `requirements.txt` | Python dependencies |
-| `Makefile` | Common development commands |
 
-> **Client Data Protection:** `/data/raw/`, `/data/clean/`, `/data/processed/`, `*.duckdb`, and `*.parquet` are excluded in `.gitignore`. Never commit or push raw client CSVs or DuckDB files to GitHub.
+### Client Data Protection
 
-Some directories are reserved for upcoming implementation and may remain empty until their respective features are developed.
+The following paths and file types are excluded through `.gitignore`:
+
+- `/data/raw/`
+- `/data/clean/`
+- `/data/processed/`
+- `*.duckdb`
+- `*.parquet`
+
+**Never commit or push raw client CSV files, consumer personal information, or local database files to GitHub.**
 
 ## 6. Core Functional Components
 
 ### 6.1 Data Ingestion
 
-- Load twelve monthly files independently.
-- Support loading months in any order.
-- Prevent duplicate records during repeated loads.
-- Maintain a run log for each ingestion.
-- Record file name, rows read, rows loaded, rows set aside and execution time.
+The ingestion module supports:
+
+- Loading monthly CSV files independently.
+- Preserving original source values.
+- Preventing duplicate ingestion.
+- Supporting force reload when required.
+- Maintaining an ingestion run log.
+- Recording file name, row counts, execution time and status.
+- Maintaining row-accounting reconciliation.
+
+The ingestion process uses DuckDB for persistence.
 
 ### 6.2 Data Validation
 
-- Validate file structure and required columns.
-- Validate complaint categories and service areas.
-- Check date and status consistency.
-- Identify invalid and inconsistent records.
-- Preserve rejected records with reason codes.
-- Ensure that:
+The validation module is responsible for:
 
-  `Rows Read = Rows Loaded + Rows Set Aside`
+- Checking required source columns.
+- Validating complaint records.
+- Identifying missing and inconsistent values.
+- Checking date and status consistency.
+- Separating valid and invalid records.
+- Assigning rejection reason codes.
+- Preserving source file and physical CSV row information.
 
-### 6.3 Analytical Data Organisation
+The validation process uses the authoritative implementation in `pipeline/validate.py`.
+
+### 6.3 Rejected-Record Persistence
+
+Rejected records are persisted separately from valid complaint records.
+
+The rejection architecture uses:
+
+| Table | Responsibility |
+|---|---|
+| `rejected_records` | Stores rejected-record information |
+| `rejection_reasons` | Stores associated rejection reason information |
+
+The implementation maintains source-file information, source row information and rejection reason codes.
+
+Consumer personal information such as `CONSUMER` and `MOBILE` is excluded from rejected-record persistence.
+
+### 6.4 Row Accounting
+
+The ingestion pipeline maintains the following reconciliation:
+
+```text
+Rows Read = Rows Loaded + Rows Set Aside
+```
+
+Every ingestion result is checked against this accounting rule.
+
+### 6.5 Analytical Data Organisation
+
+The planned analytical warehouse includes:
 
 - Complaint fact table.
 - Category dimension.
@@ -162,7 +217,9 @@ Some directories are reserved for upcoming implementation and may remain empty u
 - Calendar dimension.
 - Daily complaint summary table.
 
-### 6.4 Service Performance Measures
+### 6.6 Service Performance Measures
+
+Planned service measures include:
 
 - Registered complaints.
 - Resolved complaints.
@@ -176,7 +233,7 @@ Some directories are reserved for upcoming implementation and may remain empty u
 
 Each measure will have one documented definition and one central calculation.
 
-### 6.5 Dashboard
+### 6.7 Dashboard
 
 The dashboard is planned to provide:
 
@@ -188,7 +245,7 @@ The dashboard is planned to provide:
 - Backlog trends.
 - Service performance measures.
 
-### 6.6 Findings Report
+### 6.8 Findings Report
 
 The management report will contain:
 
@@ -258,15 +315,21 @@ python -m pip install -r requirements.txt
 python -m pip check
 ```
 
-## 8. Running the Pipeline (What to Do)
+## 8. Running the Pipeline
 
-### Step 1: Stage Client Files Locally (Gitignored)
+### Step 1: Stage Client Files Locally
 
-Place the monthly KJSL complaint CSV files (`KJSL_complaints_YYYY_MM.csv`) and `KJSL_complaints_targets.csv` inside `data/raw/`. Because `/data/raw/` and `/data/processed/` are excluded in `.gitignore`, raw consumer data and generated DuckDB files stay local on your machine.
+Place the monthly KJSL complaint CSV files (`KJSL_complaints_YYYY_MM.csv`) and `KJSL_complaints_targets.csv` inside:
+
+```text
+data/raw/
+```
+
+These files must remain local and must not be committed to GitHub.
 
 ### Step 2: Load One Monthly File into DuckDB
 
-Run a single command via `pipeline.py` (or `python -m pipeline.ingest`):
+Run:
 
 ```bash
 python pipeline.py --file data/raw/KJSL_complaints_2025_11.csv
@@ -274,34 +337,66 @@ python pipeline.py --file data/raw/KJSL_complaints_2025_11.csv
 
 Optional flags:
 
-- `--db <path>`: Target DuckDB file (default: `data/processed/civicpulse.duckdb`).
-- `--force`: Replace previously loaded rows for the same `source_file` instead of skipping.
+- `--db <path>`: Target DuckDB file. Default: `data/processed/civicpulse.duckdb`.
+- `--force`: Reload a previously loaded source file instead of skipping it.
 
-Running `python pipeline.py` with no `--file` argument prints usage guidance and exits with status `0`.
+Running `python pipeline.py` without a file argument prints usage guidance.
 
-### Step 3: How Ingestion & Row Accounting Work
+### Step 3: Ingestion and Duplicate Prevention
 
-For each monthly CSV file, `pipeline/ingest.py`:
+For each monthly CSV file, the ingestion module:
 
-1. Reads all 11 CSV columns as `VARCHAR` strings (`dtype=str`) so original date strings and phone/ID formatting are preserved without silent coercion.
-2. Checks `ingestion_run_log` using the file name and SHA-256 `file_hash`. If already loaded (and `--force` is not set), it records a `SKIPPED_DUPLICATE` log row (`0/0/0`) without duplicating data.
-3. Validates rows via `pipeline.validate.validate_complaints` when present (falling back to the matching built-in validator in `pipeline/ingest.py`), separating valid records from rejected records with `reason_codes`.
-4. Persists all tables atomically in a single DuckDB transaction:
-   - `raw_complaints`: Valid source rows + `source_file`, `source_row_num`, `loaded_at`.
-   - `rejected_complaints`: Set-aside source rows + JSON `reason_codes`, `source_file`, `source_row_num`, `loaded_at`.
-   - `ingestion_run_log`: One row per run recording `run_id`, `file_name`, `file_hash`, `rows_read`, `rows_loaded`, `rows_set_aside`, `accounting_reconciled`, `status`, `execution_time_sec`, and `loaded_at`, enforcing `rows_read == rows_loaded + rows_set_aside`.
+1. Reads source records while preserving original string values.
+2. Checks the ingestion run log and file identity to prevent duplicate loads.
+3. Skips previously loaded files unless force reload is requested.
+4. Validates records through `pipeline.validate.validate_complaints`.
+5. Separates valid records from rejected records.
+6. Assigns rejection reason codes.
+7. Persists valid records, rejected records, rejection reasons and run-log information transactionally.
 
-### Step 4: Verify DuckDB Output & Run Log (PII-Safe)
+### Step 4: Database Tables
 
-Inspect the aggregate counts and run log without printing consumer personal information:
+The ingestion process maintains the following tables:
+
+| Table | Description |
+|---|---|
+| `raw_complaints` | Valid complaint records |
+| `rejected_records` | Rejected complaint records |
+| `rejection_reasons` | Rejection reason information |
+| `ingestion_run_log` | Ingestion execution and accounting information |
+
+The ingestion run log tracks information such as:
+
+- Run ID.
+- File name.
+- File hash.
+- Rows read.
+- Rows loaded.
+- Rows set aside.
+- Accounting reconciliation.
+- Execution time.
+- Ingestion status.
+
+### Step 5: Verify Database Output
+
+Use aggregate queries rather than printing consumer information.
 
 ```bash
-python -c "import duckdb; conn = duckdb.connect('data/processed/civicpulse.duckdb', read_only=True); print('raw:', conn.execute('SELECT COUNT(*) FROM raw_complaints').fetchone()[0]); print('rejected:', conn.execute('SELECT COUNT(*) FROM rejected_complaints').fetchone()[0]); print('log:', conn.execute('SELECT file_name, rows_read, rows_loaded, rows_set_aside, accounting_reconciled, status, execution_time_sec FROM ingestion_run_log').fetchall())"
+python -c "import duckdb; conn=duckdb.connect('data/processed/civicpulse.duckdb', read_only=True); print('Raw:', conn.execute('SELECT COUNT(*) FROM raw_complaints').fetchone()[0]); print('Rejected:', conn.execute('SELECT COUNT(*) FROM rejected_records').fetchone()[0]); print('Reasons:', conn.execute('SELECT COUNT(*) FROM rejection_reasons').fetchone()[0]); print('Runs:', conn.execute('SELECT COUNT(*) FROM ingestion_run_log').fetchone()[0])"
 ```
 
 ## 9. Docker Configuration
 
-A Dockerfile is included to define a Python 3.11-based application environment.
+A Dockerfile is included to define the Python application environment.
+
+The Docker image copies the pipeline package and CLI entry point:
+
+```dockerfile
+COPY pipeline/ ./pipeline/
+COPY pipeline.py .
+```
+
+This ensures that the ingestion, validation and rejection modules are included in the container build context.
 
 ### Build the Docker Image
 
@@ -315,114 +410,189 @@ docker build -t civicpulse-phase1 .
 docker run --rm civicpulse-phase1
 ```
 
-Docker image build and container execution have been successfully verified.
+Docker build and runtime verification should be completed against the current integrated branch before marking container execution as verified.
 
 ## 10. Testing
 
 Automated tests are maintained in the `tests/` directory.
 
-### Run Tests
+### Run the Complete Test Suite
 
 ```bash
 python -m pytest -v
 ```
 
-### Verify Dependencies
+### Run Ingestion Tests
 
 ```bash
-python -m pip check
+python -m pytest -v tests/test_ingest.py
+```
+
+### Run Repeat-Load Test
+
+```bash
+python -m pytest -v tests/test_repeat_load.py
+```
+
+### Run Validation Tests
+
+```bash
+python -m pytest -v tests/test_validation.py
 ```
 
 ### Verification Results
 
+Latest recorded local verification for the integrated branch:
+
 | Verification | Result |
 |---|---|
-| Python environment | `.venv` configured (Python 3.11+) |
-| Pipeline CLI (`pipeline.py`) | Executed successfully (exit status `0`) |
-| Single-file ingestion (`KJSL_complaints_2025_11.csv`) | `2101` read = `2068` loaded + `33` set aside (`CLOSE_BEFORE_REG`) |
-| Automated tests (`python -m pytest -v`) | `8 passed` (`6` ingestion tests, `2` Pandera validation tests) |
-| Dependency check (`python -m pip check`) | No broken requirements found |
+| Python environment | Python 3.12.10 |
+| Pipeline CLI | Successful local execution |
+| Monthly ingestion | Verified |
+| Duplicate prevention | Verified |
+| Rejected-record persistence | Verified |
+| PII exclusion from rejected records | Verified |
+| Row accounting | Verified |
+| Repeat-load test | 1 passed |
+| Complete automated test suite | 10 passed |
 
-Further tests will cover:
+The complete test suite was executed using:
 
-- Multi-month batch ingestion (all 12 monthly files).
-- SQL star-schema transformations (`fact_complaints`, `fact_incidents`, `dim_*`).
+```bash
+python -m pytest -v
+```
+
+Result:
+
+```text
+10 passed in 5.52s
+```
+
+### Additional Testing Planned
+
+Further testing will cover:
+
+- Multi-month batch ingestion across all twelve monthly files.
+- Forward and reverse ingestion-order consistency.
+- Duplicate-key verification.
+- SQL star-schema transformations.
 - Service performance measures and SLA calculations.
 - Dashboard functionality.
 
-## 12. Development Status
+## 11. Development Status
 
-**Current status: Single-file monthly ingestion with DuckDB run-log tracking implemented; warehouse, metrics, and dashboard development in progress.**
+**Current status: Monthly ingestion, validation, rejected-record persistence, duplicate prevention and repeat-load testing implemented and locally verified.**
 
 ### Completed Activities
 
-- GitHub repository, `.gitignore` client data protection, and GitHub Actions CI workflow established.
-- Python virtual environment, dependencies, Dockerfile, and initial Pandera validation tests configured.
-- DuckDB single-file monthly ingestion implemented in `pipeline/ingest.py` (`raw_complaints`, `rejected_complaints`, `ingestion_run_log`).
-- CLI entry point wired in `pipeline.py` (`--file`, `--db`, `--force`) with SHA-256 duplicate-load prevention and `rows_read == rows_loaded + rows_set_aside` enforcement.
-- Ingestion unit and integration tests added in `tests/test_ingest.py` and verified end-to-end on November 2025 data.
+- GitHub repository and client-data protection rules established.
+- Python virtual environment and dependencies configured.
+- DuckDB ingestion implemented.
+- Pipeline CLI integrated.
+- Duplicate-load prevention implemented.
+- Row-accounting reconciliation implemented.
+- Validation module integrated.
+- Rejected-record persistence implemented.
+- Rejection reason tracking implemented.
+- PII protection for rejected records verified.
+- Repeat-load test implemented and verified.
+- Complete automated test suite executed successfully.
 
 ### Upcoming Development Activities
 
-- Multi-month orchestration across all 12 monthly exports and `KJSL_complaints_targets.csv`.
-- Merging the full `pipeline/validate.py` validation engine and removing the temporary fallback in `pipeline/ingest.py`.
-- Analytical star-schema warehouse development (`sql/`).
-- Centralised service metrics (`metrics/`).
-- Interactive Streamlit dashboard (`dashboard/app.py`).
+- Multi-month orchestration across all twelve monthly exports.
+- Analytical star-schema warehouse development.
+- Centralised service metrics.
+- Incident identification and analysis.
+- Interactive Streamlit dashboard.
 - Final management findings report and project review.
 
----
-### 13. Database and Storage
--Reviewed the CivicPulse DuckDB database structure.
-Worked on understanding the complaint data storage requirements.
--Worked with the following ingestion-related tables:
--raw_complaints
--rejected_complaints
--ingestion_run_log
--Prepared database schema documentation covering table structures and columns.
-### 13.1.Repeat-Load Testing
--Developed a Pytest test to verify monthly CSV ingestion behaviour.
-The test covers three scenarios:
-### First Load: 
--Loads the CSV file and verifies the LOADED status.
-### Second Load:
-- Attempts to load the same file again and verifies the SKIPPED_DUPLICATE status.
-### How to Run the Repeat-Load Test
-### Activate the Python virtual environment:
+## 12. Database and Storage
 
-```.\.venv\Scripts\Activate.ps1```
+The ingestion database is maintained using DuckDB.
 
-### Run the repeat-load test:
+The primary ingestion-related tables are:
 
-```py -3.11 -m pytest -v -s tests/test_repeat_load.py```
-### 13.2 Expected Test Results
+- `raw_complaints`
+- `rejected_records`
+- `rejection_reasons`
+- `ingestion_run_log`
 
-|Test Scenario|Expected Status|Expected Database Rows
+The database supports valid complaint storage, rejected-record tracking, rejection reason analysis and ingestion execution monitoring.
+
+Database files remain local and are excluded from Git tracking.
+
+## 13. Repeat-Load Testing
+
+The repeat-load test verifies that processing the same monthly CSV file multiple times does not create duplicate complaint records.
+
+Test file:
+
+```text
+tests/test_repeat_load.py
+```
+
+### Scenario 1: First Load
+
+- A sample monthly CSV is created.
+- The ingestion pipeline processes the file.
+- The expected status is `LOADED`.
+- Three valid records are inserted.
+- Row accounting is verified.
+
+### Scenario 2: Second Load
+
+- The same CSV file is processed again.
+- The expected status is `SKIPPED_DUPLICATE`.
+- No additional complaint records are inserted.
+- Database record counts remain unchanged.
+
+### Additional Assertions
+
+The test also verifies:
+
+- Rejected-record count.
+- Rejection reason count.
+- Ingestion run-log count.
+- Rows read, loaded and set aside.
+- Accounting reconciliation.
+
+### Run the Repeat-Load Test
+
+```bash
+python -m pytest -v tests/test_repeat_load.py
+```
+
+### Expected Results
+
+| Test Scenario | Expected Status | Expected Raw Records |
+|---|---|---:|
+| First Load | `LOADED` | 3 |
+| Second Load | `SKIPPED_DUPLICATE` | 3 |
+
+The verified test result is:
+
+```text
+1 passed
+```
+
+## 14. Team Contributions
+
+| Team Member | Responsibility |
 |---|---|
-|First Load|LOADED|3|
-|Second Load|SKIPPED_DUPLICATE|3|
+| Athanti Jaswanth | Loader — Data Loading |
+| Ankur Kumar Jaiswal | Checks — Data Validation |
+| Thummanapally Shivani | Warehouse — Data Storage, Measures and KPIs |
+| Raghunath Kamlekar | Dashboard and Report — Data Visualization |
 
-### 13.3 Test Validations
--Verified rows read, rows loaded, and rows set aside.
--Checked row accounting reconciliation.
--Verified duplicate-load prevention.
--Checked the final database row count after force reload.
-### 13.4 Current Status
--Database schema documentation prepared.
--Repeat-load test implemented.
--First-load and duplicate-load scenarios tested.
--Force-reload scenario included.
+## 15. Project Information
+
 **CivicPulse Phase 1 — Data Foundation and Service Analytics**
 
-*LogicVeda Technologies | Internship Project | December 2026*
-# CivicPulse-Phase1
+LogicVeda Technologies | Internship Project | December 2026
 
-CivicPulse Phase 1 - Data Foundation and Service Analytics for Kshipra Jal Seva Limited.
+---
 
-Loader (Data Loading): Athanti_Jaswanth
+**Repository:** [CivicPulse-Phase1](https://github.com/rjraunak04/CivicPulse-Phase1)
 
-Checks (Data Validation): Ankur_Kumar_Jaiswal
-
-Warehouse (Data Storage), Measures (Metrics and KPIs): Thummanapally_Shivani
-
-Dashboard and Report (Data Visualization): Raghunath_kamlekar
+**Release:** v1.0.0

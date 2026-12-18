@@ -152,6 +152,12 @@ dmypy.json
 .ruff_cache/
 cython_debug/
 
+# ==========================================
+# CivicPulse - Client Data Protection
+# ==========================================
+/data/raw/
+/data/clean/
+/data/processed/
 
 # Local databases and data exports
 *.duckdb

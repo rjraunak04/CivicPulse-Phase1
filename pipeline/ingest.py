@@ -1,16 +1,19 @@
 """Monthly complaint ingestion module for CivicPulse Phase 1.
 
-Loads a single KJSL monthly CSV file into DuckDB (`raw_complaints`,
-`rejected_complaints`, and `ingestion_run_log`) while preserving original
-source values, maintaining strict row accounting (`rows_read == rows_loaded
-+ rows_set_aside`), and preventing duplicate file loads.
+Loads one KJSL monthly CSV into DuckDB. Valid rows are stored in
+``raw_complaints``; rejected rows and their reason codes are stored through
+``pipeline.rejects``. Every successful run is recorded in
+``ingestion_run_log`` and must satisfy rows_read = rows_loaded + rows_set_aside.
+
+The source CSV is read as strings to preserve its original values. The raw
+complaints table retains the source columns, including CONSUMER and MOBILE;
+those PII fields are deliberately excluded from rejected_records.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import time
 import uuid
 from datetime import datetime, timezone
@@ -20,9 +23,13 @@ from typing import Any
 import duckdb
 import pandas as pd
 
+from pipeline.rejects import create_rejects_tables, persist_rejections
+from pipeline.validate import validate_complaints
 
 DEFAULT_DB_PATH = Path("data/processed/civicpulse.duckdb")
 
+# Preserve the full source record in the restricted raw table. The rejects
+# module independently selects only its non-PII SOURCE_COLUMNS.
 SOURCE_COLUMNS = (
     "COMP_NO",
     "REG_DT",
@@ -37,169 +44,13 @@ SOURCE_COLUMNS = (
     "RESOLVED_DT",
 )
 
-REQUIRED_COLUMNS = (
-    "COMP_NO",
-    "REG_DT",
-    "CLOSE_DT",
-    "COMP_TYPE",
-    "ZONE",
-    "STATUS",
-    "SOURCE",
-    "RESOLVED_DT",
-)
 
-REQUIRED_FIELDS = (
-    "COMP_NO",
-    "REG_DT",
-    "COMP_TYPE",
-    "STATUS",
-    "SOURCE",
-)
-
-REASON_CODES = {
-    "MISSING_COMP_NO": "Complaint number is missing.",
-    "MISSING_REG_DT": "Registration date is missing.",
-    "INVALID_REG_DT": "Registration date is invalid.",
-    "MISSING_COMP_TYPE": "Complaint category is missing.",
-    "MISSING_STATUS": "Complaint status is missing.",
-    "MISSING_SOURCE": "Complaint source is missing.",
-    "INVALID_CLOSE_DT": "Closure date is invalid.",
-    "INVALID_RESOLVED_DT": "Resolution date is invalid.",
-    "CLOSE_BEFORE_REG": "Closure date precedes registration date.",
-}
-
-
-def _is_blank(series: pd.Series) -> pd.Series:
-    """Identify null and whitespace-only values."""
-    return (
-        series.isna()
-        | series.astype("string").str.strip().eq("").fillna(False)
-    )
-
-
-def _parse_dates(series: pd.Series) -> pd.Series:
-    """Parse mixed date formats using day-first interpretation."""
-    return pd.to_datetime(
-        series,
-        format="mixed",
-        errors="coerce",
-        dayfirst=True,
-    )
-
-
-def _fallback_validate_complaints(dataframe: pd.DataFrame) -> dict[str, Any]:
-    """Validate KJSL complaint records matching the pipeline.validate contract."""
-    if not isinstance(dataframe, pd.DataFrame):
-        raise TypeError("dataframe must be a pandas DataFrame")
-
-    missing_columns = [
-        column for column in REQUIRED_COLUMNS if column not in dataframe.columns
-    ]
-    if missing_columns:
-        raise ValueError(f"Missing required columns: {missing_columns}")
-
-    working = dataframe.copy(deep=True)
-    if working.empty:
-        working["_validation_reasons"] = pd.Series(
-            index=working.index, dtype="object"
-        )
-        return {
-            "valid": working.copy(),
-            "rejected": working.copy(),
-            "summary": {
-                "rows_read": 0,
-                "rows_valid": 0,
-                "rows_rejected": 0,
-                "accounting_reconciled": True,
-            },
-            "reason_counts": {},
-            "reason_details": {},
-        }
-
-    reasons: list[list[str]] = [[] for _ in range(len(working))]
-
-    for field in REQUIRED_FIELDS:
-        blank_mask = _is_blank(working[field])
-        reason_code = f"MISSING_{field}"
-        for position, is_missing in enumerate(blank_mask):
-            if is_missing:
-                reasons[position].append(reason_code)
-
-    reg_blank = _is_blank(working["REG_DT"])
-    reg_dates = _parse_dates(working["REG_DT"])
-    for position, is_invalid in enumerate(~reg_blank & reg_dates.isna()):
-        if is_invalid:
-            reasons[position].append("INVALID_REG_DT")
-
-    close_blank = _is_blank(working["CLOSE_DT"])
-    close_dates = _parse_dates(working["CLOSE_DT"])
-    for position, is_invalid in enumerate(~close_blank & close_dates.isna()):
-        if is_invalid:
-            reasons[position].append("INVALID_CLOSE_DT")
-
-    resolved_blank = _is_blank(working["RESOLVED_DT"])
-    resolved_dates = _parse_dates(working["RESOLVED_DT"])
-    for position, is_invalid in enumerate(~resolved_blank & resolved_dates.isna()):
-        if is_invalid:
-            reasons[position].append("INVALID_RESOLVED_DT")
-
-    close_before_reg = (
-        ~close_blank
-        & close_dates.notna()
-        & reg_dates.notna()
-        & (close_dates < reg_dates)
-    )
-    for position, is_invalid in enumerate(close_before_reg):
-        if is_invalid:
-            reasons[position].append("CLOSE_BEFORE_REG")
-
-    rejected_mask = [bool(row_reasons) for row_reasons in reasons]
-    working["_validation_reasons"] = reasons
-
-    valid = working.iloc[[not rejected for rejected in rejected_mask]].copy()
-    rejected = working.iloc[rejected_mask].copy()
-
-    reason_counts: dict[str, int] = {}
-    for row_reasons in reasons:
-        for reason_code in row_reasons:
-            reason_counts[reason_code] = reason_counts.get(reason_code, 0) + 1
-
-    rows_read = len(working)
-    rows_valid = len(valid)
-    rows_rejected = len(rejected)
-
-    return {
-        "valid": valid,
-        "rejected": rejected,
-        "summary": {
-            "rows_read": rows_read,
-            "rows_valid": rows_valid,
-            "rows_rejected": rows_rejected,
-            "accounting_reconciled": rows_read == rows_valid + rows_rejected,
-        },
-        "reason_counts": reason_counts,
-        "reason_details": {
-            code: {"description": REASON_CODES[code], "count": count}
-            for code, count in reason_counts.items()
-        },
-    }
-
-
-def _get_validator():
-    """Return pipeline.validate.validate_complaints when available, else fallback."""
-    try:
-        from pipeline import validate as validate_module
-
-        validator = getattr(validate_module, "validate_complaints", None)
-        if callable(validator):
-            return validator
-    except ImportError:
-        pass
-    return _fallback_validate_complaints
+# Physical CSV line numbering includes the header: first data row is line 2.
+FIRST_DATA_CSV_LINE = 2
 
 
 def compute_file_sha256(file_path: Path) -> str:
-    """Compute SHA-256 hex digest of a file in chunks."""
+    """Compute the SHA-256 digest of a file in chunks."""
     digest = hashlib.sha256()
     with file_path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(65536), b""):
@@ -208,7 +59,7 @@ def compute_file_sha256(file_path: Path) -> str:
 
 
 def ensure_tables(conn: duckdb.DuckDBPyConnection) -> None:
-    """Create staging, rejection, and run-log tables if they do not exist."""
+    """Create raw, rejects, and ingestion run-log tables if absent."""
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS raw_complaints (
@@ -229,27 +80,9 @@ def ensure_tables(conn: duckdb.DuckDBPyConnection) -> None:
         )
         """
     )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS rejected_complaints (
-            COMP_NO VARCHAR,
-            REG_DT VARCHAR,
-            CLOSE_DT VARCHAR,
-            COMP_TYPE VARCHAR,
-            ZONE VARCHAR,
-            STATUS VARCHAR,
-            SOURCE VARCHAR,
-            CONSUMER VARCHAR,
-            MOBILE VARCHAR,
-            LOCALITY VARCHAR,
-            RESOLVED_DT VARCHAR,
-            reason_codes VARCHAR NOT NULL,
-            source_file VARCHAR NOT NULL,
-            source_row_num BIGINT NOT NULL,
-            loaded_at TIMESTAMP NOT NULL
-        )
-        """
-    )
+
+    create_rejects_tables(conn)
+
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS ingestion_run_log (
@@ -273,7 +106,7 @@ def _is_already_loaded(
     file_name: str,
     file_hash: str,
 ) -> bool:
-    """Return True if this file name or content hash was already loaded."""
+    """Return True if this filename or content hash was already loaded."""
     row = conn.execute(
         """
         SELECT 1
@@ -287,27 +120,43 @@ def _is_already_loaded(
     return row is not None
 
 
-def _prepare_staging_frame(
+def _prepare_valid_frame(
     dataframe: pd.DataFrame,
     source_file: str,
     loaded_at: datetime,
-    include_reasons: bool = False,
 ) -> pd.DataFrame:
-    """Select canonical source columns as strings and attach lineage metadata."""
-    prepared = pd.DataFrame(index=dataframe.index)
+    """Prepare valid source rows for insertion into raw_complaints."""
+    prepared = dataframe.loc[:, list(SOURCE_COLUMNS)].copy()
     for column in SOURCE_COLUMNS:
-        series = dataframe[column]
-        prepared[column] = series.where(series.notna(), None)
-
-    if include_reasons:
-        prepared["reason_codes"] = [
-            json.dumps(reasons) for reasons in dataframe["_validation_reasons"]
-        ]
-
+        prepared[column] = prepared[column].where(
+            prepared[column].notna(), None
+        )
     prepared["source_file"] = source_file
     prepared["source_row_num"] = dataframe["_source_row_num"].astype("int64")
     prepared["loaded_at"] = loaded_at
     return prepared
+
+
+def _delete_previous_file_rows(
+    conn: duckdb.DuckDBPyConnection,
+    file_name: str,
+) -> None:
+    """Delete a prior file load, including its normalized rejection reasons."""
+    conn.execute(
+        """
+        DELETE FROM rejection_reasons
+        WHERE reject_id IN (
+            SELECT reject_id
+            FROM rejected_records
+            WHERE source_file = ?
+        )
+        """,
+        [file_name],
+    )
+    conn.execute(
+        "DELETE FROM rejected_records WHERE source_file = ?", [file_name]
+    )
+    conn.execute("DELETE FROM raw_complaints WHERE source_file = ?", [file_name])
 
 
 def ingest_monthly_file(
@@ -315,17 +164,10 @@ def ingest_monthly_file(
     db_path: str | Path = DEFAULT_DB_PATH,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Ingest one monthly KJSL CSV file into DuckDB with run-log accounting.
+    """Ingest one monthly CSV and persist valid/rejected rows atomically.
 
-    Args:
-        file_path: Path to the monthly complaint CSV file.
-        db_path: Path to the target DuckDB database file.
-        force: When True, replace any existing rows from the same source file.
-
-    Returns:
-        Run summary dictionary containing run_id, file_name, file_hash,
-        rows_read, rows_loaded, rows_set_aside, accounting_reconciled,
-        status, execution_time_sec, loaded_at, and reason_counts.
+    ``force=True`` replaces previously loaded rows for the same filename.
+    The raw table retains source columns; the rejects module excludes PII.
     """
     started = time.perf_counter()
     source_path = Path(file_path)
@@ -339,6 +181,45 @@ def ingest_monthly_file(
     file_hash = compute_file_sha256(source_path)
     run_id = str(uuid.uuid4())
     loaded_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    # Read as strings to preserve date formatting and leading zeroes in phones.
+    raw_df = pd.read_csv(source_path, dtype=str, keep_default_na=True)
+    missing_columns = [column for column in SOURCE_COLUMNS if column not in raw_df]
+    if missing_columns:
+        raise ValueError(f"Missing expected source columns: {missing_columns}")
+
+    # Header is physical CSV line 1; first data row is physical line 2.
+    raw_df["_source_row_num"] = range(
+        FIRST_DATA_CSV_LINE, FIRST_DATA_CSV_LINE + len(raw_df)
+    )
+
+    # Use exactly one authoritative validator; no fallback implementation.
+    validation_result = validate_complaints(raw_df.loc[:, list(SOURCE_COLUMNS)])
+    valid_rows = validation_result["valid"].copy()
+    rejected_rows = validation_result["rejected"].copy()
+
+    valid_with_meta = raw_df.loc[valid_rows.index].copy()
+    rejected_with_meta = raw_df.loc[rejected_rows.index].copy()
+    rejected_with_meta["_validation_reasons"] = rejected_rows[
+        "_validation_reasons"
+    ].tolist()
+
+    summary = validation_result["summary"]
+    rows_read = int(summary["rows_read"])
+    rows_loaded = int(summary["rows_valid"])
+    rows_set_aside = int(summary["rows_rejected"])
+    accounting_reconciled = (
+        rows_read == rows_loaded + rows_set_aside
+        and bool(summary.get("accounting_reconciled", False))
+    )
+    if not accounting_reconciled:
+        raise RuntimeError(
+            f"Row accounting mismatch for {file_name}: "
+            f"{rows_read} != {rows_loaded} + {rows_set_aside}"
+        )
+
+    valid_frame = _prepare_valid_frame(valid_with_meta, file_name, loaded_at)
+    reason_counts = validation_result.get("reason_counts", {})
 
     with duckdb.connect(str(target_db)) as conn:
         ensure_tables(conn)
@@ -371,71 +252,11 @@ def ingest_monthly_file(
                 "db_path": str(target_db),
             }
 
-        # Read every column as string to preserve raw formatting (dates, phones).
-        raw_df = pd.read_csv(
-            source_path,
-            dtype=str,
-            keep_default_na=True,
-        )
-        missing_source_cols = [
-            col for col in SOURCE_COLUMNS if col not in raw_df.columns
-        ]
-        if missing_source_cols:
-            raise ValueError(
-                f"Missing expected source columns: {missing_source_cols}"
-            )
-
-        raw_df["_source_row_num"] = range(1, len(raw_df) + 1)
-
-        validator = _get_validator()
-        validation_result = validator(raw_df[list(SOURCE_COLUMNS)])
-
-        valid_idx = validation_result["valid"].index
-        rejected_idx = validation_result["rejected"].index
-
-        valid_with_meta = raw_df.loc[valid_idx].copy()
-        rejected_with_meta = raw_df.loc[rejected_idx].copy()
-        rejected_with_meta["_validation_reasons"] = validation_result[
-            "rejected"
-        ]["_validation_reasons"].values
-
-        summary = validation_result["summary"]
-        rows_read = int(summary["rows_read"])
-        rows_loaded = int(summary["rows_valid"])
-        rows_set_aside = int(summary["rows_rejected"])
-        accounting_reconciled = rows_read == rows_loaded + rows_set_aside
-        if not accounting_reconciled:
-            raise RuntimeError(
-                f"Row accounting mismatch for {file_name}: "
-                f"{rows_read} != {rows_loaded} + {rows_set_aside}"
-            )
-
-        valid_frame = _prepare_staging_frame(
-            valid_with_meta,
-            source_file=file_name,
-            loaded_at=loaded_at,
-            include_reasons=False,
-        )
-        rejected_frame = _prepare_staging_frame(
-            rejected_with_meta,
-            source_file=file_name,
-            loaded_at=loaded_at,
-            include_reasons=True,
-        )
-
         elapsed = round(time.perf_counter() - started, 4)
-
         conn.execute("BEGIN TRANSACTION")
         try:
             if force:
-                conn.execute(
-                    "DELETE FROM raw_complaints WHERE source_file = ?",
-                    [file_name],
-                )
-                conn.execute(
-                    "DELETE FROM rejected_complaints WHERE source_file = ?",
-                    [file_name],
-                )
+                _delete_previous_file_rows(conn, file_name)
 
             if not valid_frame.empty:
                 conn.register("valid_staging_df", valid_frame)
@@ -446,15 +267,18 @@ def ingest_monthly_file(
                 finally:
                     conn.unregister("valid_staging_df")
 
-            if not rejected_frame.empty:
-                conn.register("rejected_staging_df", rejected_frame)
-                try:
-                    conn.execute(
-                        "INSERT INTO rejected_complaints "
-                        "SELECT * FROM rejected_staging_df"
-                    )
-                finally:
-                    conn.unregister("rejected_staging_df")
+            # persist_rejections participates in this transaction; it must not
+            # begin/commit/rollback a nested transaction.
+            persist_rejections(
+                connection=conn,
+                rejected=rejected_with_meta,
+                source_file=file_name,
+                source_row_numbers=rejected_with_meta[
+                    "_source_row_num"
+                ].astype(int).tolist(),
+                validation_run_id=run_id,
+                manage_transaction=False,
+            )
 
             conn.execute(
                 """
@@ -493,7 +317,7 @@ def ingest_monthly_file(
         "status": "LOADED",
         "execution_time_sec": elapsed,
         "loaded_at": loaded_at.isoformat(),
-        "reason_counts": validation_result.get("reason_counts", {}),
+        "reason_counts": reason_counts,
         "db_path": str(target_db),
     }
 
@@ -503,9 +327,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         description="Load one monthly KJSL complaint CSV file into DuckDB."
     )
     parser.add_argument(
-        "--file",
-        required=True,
-        help="Path to the monthly complaint CSV file.",
+        "--file", required=True, help="Path to a monthly complaint CSV file."
     )
     parser.add_argument(
         "--db",
@@ -521,7 +343,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
 
 def format_run_summary(result: dict[str, Any]) -> str:
-    """Format a PII-free human-readable summary of an ingestion run."""
+    """Format a PII-free human-readable ingestion summary."""
     lines = [
         f"File: {result['file_name']}",
         f"Status: {result['status']}",

@@ -1,8 +1,7 @@
 """
 CivicPulse Phase 1 - Pipeline Entry Point
 
-Loads a monthly KJSL complaint CSV file into DuckDB when ``--file`` is
-provided, or exits cleanly with usage info when run without arguments.
+Loads a monthly KJSL complaint CSV file into DuckDB when --file is provided.
 """
 
 from __future__ import annotations
@@ -49,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         db_path=Path(args.db),
         force=args.force,
     )
+
     print(format_run_summary(result))
     return 0
 
