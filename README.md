@@ -287,7 +287,7 @@ Because `/data/raw/`, `/data/processed/`, and `*.duckdb` stay excluded in `.giti
 2. Sign in to [Streamlit Community Cloud](https://share.streamlit.io) → **Create app** → select the repository, branch, and **Main file path:** `app.py`.
 3. Provide data to the deployed app using **either**:
    - **Streamlit Secrets (`DATA_URL`):** In the app's **Settings → Secrets**, set `DATA_URL = "https://..."` pointing to an unlisted/private `.duckdb`, `.parquet`, or `.csv` file, **or**
-   - **Sidebar Upload:** Leave `DATA_URL` unset and upload a `.duckdb`, `.parquet`, or `.csv` file directly in the dashboard sidebar from any browser or device.
+   - **Sidebar Upload:** Leave `DATA_URL` unset and upload one or multiple `.duckdb`, `.parquet`, or `.csv` files (for example, all 12 monthly CSVs at once) directly in the dashboard sidebar from any browser or device.
 4. Open the generated `https://*.streamlit.app` URL from another device or an incognito browser to confirm it loads without logging into your laptop.
 
 ## 9. Docker Configuration

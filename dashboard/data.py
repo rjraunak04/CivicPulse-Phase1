@@ -6,6 +6,7 @@ at load time and operate strictly on non-PII analytical fields.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import re
@@ -144,6 +145,39 @@ def load_from_bytes(raw_bytes: bytes, filename: str) -> pd.DataFrame:
     raise ValueError(
         f"Unsupported file format '{suffix}'. Expected .duckdb, .parquet, or .csv."
     )
+
+
+def load_from_uploaded_files(
+    files: Iterable[tuple[bytes, str]],
+) -> pd.DataFrame:
+    """Load, deduplicate by file hash, and combine multiple uploaded datasets."""
+    frames: list[pd.DataFrame] = []
+    seen_hashes: set[str] = set()  # Prevent double-loading identical file payloads
+
+    for raw_bytes, filename in files:
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        if digest in seen_hashes:
+            continue  # Skip identical duplicate uploads in the same batch
+        seen_hashes.add(digest)
+
+        suffix = Path(filename).suffix.lower()
+        if suffix == ".csv":  # Check raw CSV columns before stripping PII
+            raw_df = pd.read_csv(io.BytesIO(raw_bytes), dtype=str, keep_default_na=True)
+            if (
+                {"TIME_ALLOWED_HRS", "CLOCK"}.issubset(raw_df.columns)
+                and "COMP_NO" not in raw_df.columns
+            ):
+                continue  # Ignore SLA targets reference CSV if selected with monthly exports
+            frame = _strip_pii_columns(raw_df)
+        else:
+            frame = load_from_bytes(raw_bytes, filename)
+
+        if not frame.empty:
+            frames.append(frame)
+
+    if not frames:  # Return empty schema when no complaint rows were found
+        return pd.DataFrame(columns=list(ANALYTICAL_COLUMNS))
+    return pd.concat(frames, ignore_index=True)
 
 
 def load_from_url(url: str, timeout_sec: int = 30) -> pd.DataFrame:

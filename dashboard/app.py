@@ -17,8 +17,8 @@ from dashboard.data import (
     compute_kpis,
     filter_complaints,
     get_configured_data_url,
-    load_from_bytes,
     load_from_duckdb,
+    load_from_uploaded_files,
     load_from_url,
     normalize_complaints,
 )
@@ -39,9 +39,11 @@ def _cached_duckdb_load(db_path_str: str, mtime: float) -> pd.DataFrame:
 
 
 @st.cache_data(show_spinner="Loading uploaded complaint records...")
-def _cached_bytes_load(raw_bytes: bytes, filename: str) -> pd.DataFrame:
-    """Load and normalize uploaded file bytes once per unique payload."""
-    return normalize_complaints(load_from_bytes(raw_bytes, filename))
+def _cached_multi_bytes_load(
+    file_items: tuple[tuple[bytes, str], ...],
+) -> pd.DataFrame:
+    """Load, combine, and normalize one or more uploaded dataset files."""
+    return normalize_complaints(load_from_uploaded_files(file_items))
 
 
 @st.cache_data(show_spinner="Fetching remote complaint dataset...")
@@ -63,14 +65,22 @@ def _format_pct(value: float) -> str:
 def _resolve_dataset() -> tuple[pd.DataFrame | None, str]:
     """Resolve complaint data from upload, local DuckDB, or remote DATA_URL."""
     st.sidebar.header("Data Source")  # Sidebar section for selecting input data
-    uploaded = st.sidebar.file_uploader(
-        "Upload dataset (.duckdb, .parquet, .csv)",
+    uploaded_files = st.sidebar.file_uploader(  # Accept one or multiple dataset files
+        "Upload dataset(s) (.duckdb, .parquet, .csv)",
         type=["duckdb", "parquet", "csv"],
+        accept_multiple_files=True,
     )
 
-    if uploaded is not None:  # Priority 1: user-uploaded file in browser
-        df = _cached_bytes_load(uploaded.getvalue(), uploaded.name)
-        return df, f"Uploaded file: `{uploaded.name}`"
+    if uploaded_files:  # Priority 1: one or more user-uploaded files in browser
+        payloads = tuple((f.getvalue(), f.name) for f in uploaded_files)
+        df = _cached_multi_bytes_load(payloads)
+        if len(uploaded_files) == 1:
+            label = f"Uploaded file: `{uploaded_files[0].name}`"
+        else:
+            preview = ", ".join(f.name for f in uploaded_files[:3])
+            suffix = ", ..." if len(uploaded_files) > 3 else ""
+            label = f"Uploaded {len(uploaded_files)} files ({preview}{suffix})"
+        return df, label
 
     if DEFAULT_DB_PATH.is_file():  # Priority 2: local DuckDB database on disk
         mtime = DEFAULT_DB_PATH.stat().st_mtime  # Track modification time for cache

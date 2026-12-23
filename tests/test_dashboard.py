@@ -14,6 +14,7 @@ from dashboard.data import (
     filter_complaints,
     load_from_bytes,
     load_from_duckdb,
+    load_from_uploaded_files,
     normalize_complaints,
 )
 
@@ -192,6 +193,29 @@ def test_load_from_duckdb_and_bytes_exclude_pii(tmp_path: Path):
         assert len(frame) == len(raw_df)
         for pii_col in PII_COLUMNS:
             assert pii_col not in frame.columns
+
+
+def test_load_from_uploaded_files_combines_multiple_and_skips_duplicates():
+    rows = _synthetic_raw_df()
+    part1 = rows.iloc[:2].to_csv(index=False).encode("utf-8")
+    part2 = rows.iloc[2:4].to_csv(index=False).encode("utf-8")
+    targets_csv = (
+        "COMP_TYPE,TIME_ALLOWED_HRS,CLOCK\nLEAKAGE,24,WORKING\n"
+    ).encode("utf-8")
+
+    combined = load_from_uploaded_files(
+        [
+            (part1, "KJSL_complaints_2025_11.csv"),
+            (part1, "KJSL_complaints_2025_11_copy.csv"),  # Same payload should be skipped
+            (part2, "KJSL_complaints_2025_12.csv"),
+            (targets_csv, "KJSL_complaints_targets.csv"),  # Reference file skipped
+        ]
+    )
+
+    assert len(combined) == 4
+    assert list(combined["COMP_NO"]) == ["KJ1001", "KJ1002", "KJ1003", "KJ1004"]
+    for pii_col in PII_COLUMNS:
+        assert pii_col not in combined.columns
 
 
 def test_streamlit_app_renders_and_updates_on_filter_change(
