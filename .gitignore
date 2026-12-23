@@ -217,3 +217,10 @@ activemq-data/
 *.sage.py
 
 # Streamlit
+.streamlit/secrets.toml
+
+# Client data - keep local, never commit
+/data/raw/
+/data/processed/
+*.duckdb
+*.duckdb.wal

@@ -11,6 +11,8 @@ from typing import Any
 
 import pandas as pd
 
+from pipeline.rejects import reconcile_row_counts
+
 
 REQUIRED_COLUMNS = (
     "COMP_NO",
@@ -46,6 +48,7 @@ REASON_CODES = {
 
 def _is_blank(series: pd.Series) -> pd.Series:
     """Identify null and whitespace-only values."""
+
     return (
         series.isna()
         | series.astype("string").str.strip().eq("").fillna(False)
@@ -54,6 +57,7 @@ def _is_blank(series: pd.Series) -> pd.Series:
 
 def _parse_dates(series: pd.Series) -> pd.Series:
     """Parse mixed date formats using day-first interpretation."""
+
     return pd.to_datetime(
         series,
         format="mixed",
@@ -68,7 +72,7 @@ def validate_complaints(
     """Validate KJSL complaint records.
 
     Args:
-        dataframe: Complaint records with the expected KJSL columns.
+        dataframe: Complaint records with expected KJSL columns.
 
     Returns:
         Dictionary containing:
@@ -82,8 +86,11 @@ def validate_complaints(
         TypeError: If input is not a pandas DataFrame.
         ValueError: If required columns are missing.
     """
+
     if not isinstance(dataframe, pd.DataFrame):
-        raise TypeError("dataframe must be a pandas DataFrame")
+        raise TypeError(
+            "dataframe must be a pandas DataFrame"
+        )
 
     missing_columns = [
         column
@@ -96,11 +103,12 @@ def validate_complaints(
             f"Missing required columns: {missing_columns}"
         )
 
-    # Preserve original input data.
+    # Preserve original input, including its index and values.
     working = dataframe.copy(deep=True)
 
-    # Handle empty DataFrames consistently.
+    # Empty input handling.
     if working.empty:
+
         working["_validation_reasons"] = pd.Series(
             index=working.index,
             dtype="object",
@@ -119,41 +127,45 @@ def validate_complaints(
             "reason_details": {},
         }
 
-    # Store reasons positionally to support duplicate DataFrame indexes.
+    # Reasons are stored positionally to support duplicate indexes.
     reasons: list[list[str]] = [
         [] for _ in range(len(working))
     ]
 
-    # 1. Required-field checks.
+    # 1. Required-field validation.
     for field in REQUIRED_FIELDS:
+
         blank_mask = _is_blank(working[field])
         reason_code = f"MISSING_{field}"
 
         for position, is_missing in enumerate(blank_mask):
+
             if is_missing:
                 reasons[position].append(reason_code)
 
-    # 2. Registration-date validation.
+    # 2. Registration date validation.
     reg_blank = _is_blank(working["REG_DT"])
     reg_dates = _parse_dates(working["REG_DT"])
 
     invalid_reg = ~reg_blank & reg_dates.isna()
 
     for position, is_invalid in enumerate(invalid_reg):
+
         if is_invalid:
             reasons[position].append("INVALID_REG_DT")
 
-    # 3. Closure-date validation.
+    # 3. Closure date validation.
     close_blank = _is_blank(working["CLOSE_DT"])
     close_dates = _parse_dates(working["CLOSE_DT"])
 
     invalid_close = ~close_blank & close_dates.isna()
 
     for position, is_invalid in enumerate(invalid_close):
+
         if is_invalid:
             reasons[position].append("INVALID_CLOSE_DT")
 
-    # 4. Resolution-date validation.
+    # 4. Resolution date validation.
     # Missing RESOLVED_DT is allowed.
     resolved_blank = _is_blank(working["RESOLVED_DT"])
     resolved_dates = _parse_dates(working["RESOLVED_DT"])
@@ -164,11 +176,14 @@ def validate_complaints(
     )
 
     for position, is_invalid in enumerate(invalid_resolved):
+
         if is_invalid:
-            reasons[position].append("INVALID_RESOLVED_DT")
+            reasons[position].append(
+                "INVALID_RESOLVED_DT"
+            )
 
     # 5. Logical date consistency.
-    # CLOSE_DT before REG_DT remains a provisional rejection.
+    # CLOSE_DT before REG_DT is treated as a provisional rejection.
     close_before_reg = (
         ~close_blank
         & close_dates.notna()
@@ -177,48 +192,64 @@ def validate_complaints(
     )
 
     for position, is_invalid in enumerate(close_before_reg):
-        if is_invalid:
-            reasons[position].append("CLOSE_BEFORE_REG")
 
-    # RESOLVED_DT timestamp-ordering anomalies are intentionally
-    # not rejected until business semantics are clarified.
+        if is_invalid:
+            reasons[position].append(
+                "CLOSE_BEFORE_REG"
+            )
+
+    # RESOLVED_DT ordering is intentionally not enforced until
+    # business semantics are clarified.
 
     # 6. Partition records positionally.
     rejected_mask = [
-        bool(row_reasons) for row_reasons in reasons
+        bool(row_reasons)
+        for row_reasons in reasons
     ]
 
     working["_validation_reasons"] = reasons
 
     valid = working.iloc[
-        [not rejected for rejected in rejected_mask]
+        [
+            position
+            for position, rejected in enumerate(rejected_mask)
+            if not rejected
+        ]
     ].copy()
 
     rejected = working.iloc[
-        [rejected for rejected in rejected_mask]
+        [
+            position
+            for position, is_rejected in enumerate(rejected_mask)
+            if is_rejected
+        ]
     ].copy()
 
-    # 7. Reason-code counts.
+    # 7. Count reason-code occurrences.
     reason_counts: dict[str, int] = {}
 
     for row_reasons in reasons:
+
         for reason_code in row_reasons:
+
             reason_counts[reason_code] = (
                 reason_counts.get(reason_code, 0) + 1
             )
 
-    # 8. Row accounting.
-    rows_read = len(working)
-    rows_valid = len(valid)
-    rows_rejected = len(rejected)
+    # 8. Centralized row accounting.
+    accounting = reconcile_row_counts(
+        rows_read=len(working),
+        rows_loaded=len(valid),
+        rows_rejected=len(rejected),
+    )
 
     summary = {
-        "rows_read": rows_read,
-        "rows_valid": rows_valid,
-        "rows_rejected": rows_rejected,
-        "accounting_reconciled": (
-            rows_read == rows_valid + rows_rejected
-        ),
+        "rows_read": accounting["rows_read"],
+        "rows_valid": accounting["rows_loaded"],
+        "rows_rejected": accounting["rows_rejected"],
+        "accounting_reconciled": accounting[
+            "accounting_reconciled"
+        ],
     }
 
     return {
