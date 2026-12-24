@@ -1,14 +1,24 @@
 -- Purpose: Provide calendar attributes for registration, resolution and closure dates.
--- Grain: One row per calendar date between the earliest and latest valid source event dates.
+-- Grain: One row per calendar date used by eligible analytical complaint records.
+
 CREATE OR REPLACE TABLE dim_date AS
-WITH parsed_dates AS (
+WITH eligible_complaints AS (
+    SELECT REG_DT, RESOLVED_DT, CLOSE_DT
+    FROM raw_complaints
+    WHERE COMP_NO IS NOT NULL
+      AND TRIM(COMP_NO) <> ''
+      AND COMP_TYPE IS NOT NULL
+      AND UPPER(TRIM(COMP_TYPE)) <> 'TEST'
+),
+parsed_dates AS (
     SELECT TRY_STRPTIME(TRIM(date_value), [
         '%d-%m-%Y', '%d/%m/%Y', '%Y-%m-%d', '%Y/%m/%d',
         '%d-%m-%Y %H:%M:%S', '%d/%m/%Y %H:%M:%S',
         '%Y-%m-%d %H:%M:%S'
     ])::DATE AS event_date
-    FROM raw_complaints
-    CROSS JOIN UNNEST([REG_DT, RESOLVED_DT, CLOSE_DT]) AS dates(date_value)
+    FROM eligible_complaints
+    CROSS JOIN UNNEST([REG_DT, RESOLVED_DT, CLOSE_DT])
+        AS dates(date_value)
 ),
 bounds AS (
     SELECT MIN(event_date) AS min_date, MAX(event_date) AS max_date
@@ -18,7 +28,8 @@ bounds AS (
 calendar AS (
     SELECT CAST(day_value AS DATE) AS full_date
     FROM bounds,
-    LATERAL generate_series(min_date, max_date, INTERVAL 1 DAY) AS days(day_value)
+    LATERAL generate_series(min_date, max_date, INTERVAL 1 DAY)
+        AS days(day_value)
     WHERE min_date IS NOT NULL AND max_date IS NOT NULL
 )
 SELECT
