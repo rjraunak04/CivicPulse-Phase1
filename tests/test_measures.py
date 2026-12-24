@@ -146,3 +146,21 @@ def test_input_dataframe_is_not_modified(complaints):
     median_resolution_hours(complaints, "CLOSE_DT")
 
     pd.testing.assert_frame_equal(complaints, original)
+
+def test_sla_compliance_with_duplicate_dataframe_index(complaints):
+    data = complaints.copy()
+    data.index = [0, 0, 1, 1, 2, 2]
+
+    targets = {
+        "No Supply": 2,
+        "Leakage": 5,
+        "Low Pressure": 4,
+    }
+
+    result = sla_compliance_rate(
+        data,
+        targets,
+        "CLOSE_DT",
+    )
+
+    assert result == pytest.approx(200 / 3)

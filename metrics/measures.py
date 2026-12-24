@@ -18,23 +18,31 @@ def _prepare(dataframe: pd.DataFrame) -> pd.DataFrame:
         raise TypeError("dataframe must be a pandas DataFrame")
 
     required = {"COMP_NO", "COMP_TYPE", "STATUS"}
-
     missing = required.difference(dataframe.columns)
 
     if missing:
-        raise ValueError(f"Missing required columns: {sorted(missing)}")
+        raise ValueError(
+            f"Missing required columns: {sorted(missing)}"
+        )
 
-    result = dataframe.copy(deep=True)
+    result = dataframe.copy(deep=True).reset_index(drop=True)
 
-    result["COMP_NO"] = result["COMP_NO"].astype("string").str.strip()
-    result["COMP_TYPE"] = result["COMP_TYPE"].astype("string").str.strip()
-    result["STATUS"] = result["STATUS"].astype("string").str.strip().str.upper()
+    result["COMP_NO"] = (
+        result["COMP_NO"].astype("string").str.strip()
+    )
+    result["COMP_TYPE"] = (
+        result["COMP_TYPE"].astype("string").str.strip()
+    )
+    result["STATUS"] = (
+        result["STATUS"].astype("string").str.strip().str.upper()
+    )
 
     # Exclude TEST category rows, not entire complaint IDs.
     result = result[
         result["COMP_TYPE"].str.upper().ne("TEST").fillna(False)
     ]
 
+    # Exclude missing or empty complaint references.
     result = result[
         result["COMP_NO"].notna() & result["COMP_NO"].ne("")
     ]
@@ -46,6 +54,7 @@ def complaint_volume(dataframe: pd.DataFrame) -> int:
     """Count distinct non-TEST complaint references."""
 
     data = _prepare(dataframe)
+
     return int(data["COMP_NO"].nunique())
 
 
@@ -53,40 +62,62 @@ def open_backlog(dataframe: pd.DataFrame) -> int:
     """Count distinct complaint references currently open or in progress."""
 
     data = _prepare(dataframe)
-    open_records = data[data["STATUS"].isin(OPEN_STATUSES)]
+
+    open_records = data[
+        data["STATUS"].isin(OPEN_STATUSES)
+    ]
 
     return int(open_records["COMP_NO"].nunique())
+
+
+def _durations_from_prepared(
+    data: pd.DataFrame,
+    end_date_col: str,
+) -> pd.Series:
+    """Calculate durations from an already prepared DataFrame."""
+
+    required = {"REG_DT", end_date_col}
+    missing = required.difference(data.columns)
+
+    if missing:
+        raise ValueError(
+            f"Missing date columns: {sorted(missing)}"
+        )
+
+    completed = data[
+        data["STATUS"].isin(COMPLETED_STATUSES)
+    ].copy()
+
+    start = pd.to_datetime(
+        completed["REG_DT"],
+        format="mixed",
+        errors="coerce",
+        dayfirst=True,
+    )
+
+    end = pd.to_datetime(
+        completed[end_date_col],
+        format="mixed",
+        errors="coerce",
+        dayfirst=True,
+    )
+
+    hours = (end - start).dt.total_seconds() / 3600
+
+    return hours[
+        hours.notna() & hours.ge(0)
+    ]
 
 
 def _resolution_durations(
     dataframe: pd.DataFrame,
     end_date_col: str,
 ) -> pd.Series:
-    """Calculate non-negative registration-to-resolution durations in hours.
-
-    The caller must explicitly select the approved ending timestamp.
-    """
+    """Calculate non-negative registration-to-resolution durations."""
 
     data = _prepare(dataframe)
 
-    required = {"REG_DT", end_date_col}
-    missing = required.difference(data.columns)
-
-    if missing:
-        raise ValueError(f"Missing date columns: {sorted(missing)}")
-
-    data = data[data["STATUS"].isin(COMPLETED_STATUSES)].copy()
-
-    start = pd.to_datetime(
-        data["REG_DT"], format="mixed", errors="coerce", dayfirst=True
-    )
-    end = pd.to_datetime(
-        data[end_date_col], format="mixed", errors="coerce", dayfirst=True
-    )
-
-    hours = (end - start).dt.total_seconds() / 3600
-
-    return hours[hours.notna() & hours.ge(0)]
+    return _durations_from_prepared(data, end_date_col)
 
 
 def median_resolution_hours(
@@ -95,7 +126,10 @@ def median_resolution_hours(
 ) -> float:
     """Return median resolution duration in hours."""
 
-    durations = _resolution_durations(dataframe, end_date_col)
+    durations = _resolution_durations(
+        dataframe,
+        end_date_col,
+    )
 
     if durations.empty:
         return float("nan")
@@ -109,7 +143,10 @@ def p90_resolution_hours(
 ) -> float:
     """Return 90th percentile resolution duration in hours."""
 
-    durations = _resolution_durations(dataframe, end_date_col)
+    durations = _resolution_durations(
+        dataframe,
+        end_date_col,
+    )
 
     if durations.empty:
         return float("nan")
@@ -124,16 +161,18 @@ def sla_compliance_rate(
 ) -> float:
     """Return percentage of eligible completed complaints within SLA.
 
-    SLA thresholds are supplied by complaint category in hours.
-    Complaints without a valid category target or valid duration are
-    excluded from the eligible denominator.
+    Categories without a valid SLA target are excluded from the
+    eligible denominator.
 
     Returns:
-        Percentage from 0 to 100. NaN if no eligible complaints exist.
+        Percentage from 0 to 100.
+        NaN if no eligible complaints exist.
     """
 
     if not isinstance(allowed_hours_by_category, Mapping):
-        raise TypeError("allowed_hours_by_category must be a mapping")
+        raise TypeError(
+            "allowed_hours_by_category must be a mapping"
+        )
 
     if any(
         not isinstance(value, (int, float))
@@ -141,10 +180,18 @@ def sla_compliance_rate(
         or value <= 0
         for value in allowed_hours_by_category.values()
     ):
-        raise ValueError("Every SLA threshold must be a positive number")
+        raise ValueError(
+            "Every SLA threshold must be a positive number"
+        )
 
     data = _prepare(dataframe)
-    durations = _resolution_durations(data, end_date_col)
+
+    # Important: calculate durations from the SAME prepared DataFrame.
+    # This keeps row indexes aligned, including after filtering TEST rows.
+    durations = _durations_from_prepared(
+        data,
+        end_date_col,
+    )
 
     eligible = data.loc[durations.index].copy()
 
@@ -154,19 +201,23 @@ def sla_compliance_rate(
     }
 
     eligible["_duration_hours"] = durations
+
     eligible["_allowed_hours"] = (
         eligible["COMP_TYPE"]
         .str.casefold()
         .map(targets)
     )
 
-    eligible = eligible.dropna(subset=["_allowed_hours"])
+    eligible = eligible.dropna(
+        subset=["_allowed_hours"]
+    )
 
     if eligible.empty:
         return float("nan")
 
     within_sla = (
-        eligible["_duration_hours"] <= eligible["_allowed_hours"]
+        eligible["_duration_hours"]
+        <= eligible["_allowed_hours"]
     )
 
     return float(within_sla.mean() * 100)
