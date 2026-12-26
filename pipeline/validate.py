@@ -72,7 +72,7 @@ def validate_complaints(
     """Validate KJSL complaint records.
 
     Args:
-        dataframe: Complaint records with expected KJSL columns.
+        dataframe: Complaint records with the expected KJSL columns.
 
     Returns:
         Dictionary containing:
