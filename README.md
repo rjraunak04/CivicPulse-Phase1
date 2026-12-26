@@ -80,21 +80,34 @@ CivicPulse-Phase1/
 ├── .github/
 │   └── workflows/
 │       └── ci.yml
+├── .streamlit/
+│   └── config.toml                    # Streamlit theme & browser config (secrets stay gitignored)
 │
 ├── dashboard/
-├── data/
+│   ├── __init__.py
+│   ├── app.py                         # Interactive Streamlit + Plotly dashboard UI
+│   └── data.py                        # Non-PII data loading, normalization, and aggregations
+├── data/                              # Local only (gitignored for client data protection)
 ├── docs/
 ├── metrics/
 ├── notebooks/
 ├── pipeline/
+│   ├── __init__.py
+│   ├── ingest.py                      # Monthly CSV ingestion into DuckDB
+│   ├── rejects.py                     # Rejected-record persistence (excluding PII)
+│   └── validate.py                    # Complaint validation engine
 │
 ├── sql/
 ├── tests/
+│   ├── test_dashboard.py
+│   ├── test_ingest.py
+│   ├── test_rejects.py
 │   └── test_validation.py
 │
+├── app.py                             # Root Streamlit entry point (`streamlit run app.py`)
 ├── Dockerfile
 ├── Makefile
-├── pipeline.py
+├── pipeline.py                        # Pipeline CLI entry point (`--file`, `--db`, `--force`)
 ├── requirements.txt
 ├── .gitignore
 └── README.md
@@ -104,16 +117,17 @@ CivicPulse-Phase1/
 
 | Directory / File | Responsibility |
 |---|---|
-| `pipeline/` | Data ingestion and validation modules |
+| `app.py` | Root Streamlit entry point for local launch and Streamlit Community Cloud |
+| `dashboard/` | Streamlit UI (`app.py`) and non-PII analytics/normalization layer (`data.py`) |
+| `pipeline/` | Data ingestion (`ingest.py`), validation (`validate.py`), and rejects (`rejects.py`) |
 | `sql/` | SQL queries and analytical transformations |
 | `metrics/` | Centralised service performance calculations |
 | `notebooks/` | Exploratory data analysis |
-| `dashboard/` | Streamlit dashboard application |
-| `tests/` | Automated tests |
-| `data/` | Data storage |
+| `tests/` | Automated ingestion, validation, rejects, and dashboard tests |
+| `data/` | Local gitignored data storage (`data/raw/` CSVs and `data/processed/civicpulse.duckdb`) |
 | `docs/` | Project documentation |
 | `.github/workflows/` | GitHub Actions automation |
-| `pipeline.py` | Initial pipeline entry point |
+| `pipeline.py` | Pipeline CLI entry point |
 | `Dockerfile` | Python container configuration |
 | `requirements.txt` | Python dependencies |
 | `Makefile` | Common development commands |
@@ -245,24 +259,36 @@ python -m pip install -r requirements.txt
 python -m pip check
 ```
 
-## 8. Running the Pipeline
+## 8. Running the Pipeline & Dashboard
 
-The project currently includes an initial pipeline entry-point stub.
+### 8.1 Ingestion Pipeline
 
-Run it using:
+Load a monthly CSV file into DuckDB (`data/processed/civicpulse.duckdb`):
 
 ```bash
-python pipeline.py
+python pipeline.py --file data/raw/KJSL_complaints_2025_11.csv
 ```
 
-Expected output:
+Or run the module directly (`python -m pipeline.ingest --file ...`). Running `python pipeline.py` without `--file` prints usage guidance and exits cleanly.
 
-```text
-CivicPulse Phase 1 pipeline started successfully.
-Pipeline stub executed. No errors.
+### 8.2 Running the Streamlit Dashboard Locally
+
+```bash
+streamlit run app.py
 ```
 
-**Implementation status:** This is an initial execution stub. Production data ingestion, transformation and validation orchestration will be implemented in subsequent development stages.
+When `data/processed/civicpulse.duckdb` exists locally, the app automatically loads non-PII columns from `raw_complaints` (stripping `CONSUMER`, `MOBILE`, and `LOCALITY` at load time) and displays date, complaint category, and service-area filters alongside the ranked service-area table and trend charts.
+
+### 8.3 Publishing Publicly on Streamlit Community Cloud
+
+Because `/data/raw/`, `/data/processed/`, and `*.duckdb` stay excluded in `.gitignore`, the deployed app never requires committing client data to GitHub:
+
+1. Push your branch to GitHub (`https://github.com/rjraunak04/CivicPulse-Phase1`).
+2. Sign in to [Streamlit Community Cloud](https://share.streamlit.io) → **Create app** → select the repository, branch, and **Main file path:** `app.py`.
+3. Provide data to the deployed app using **either**:
+   - **Streamlit Secrets (`DATA_URL`):** In the app's **Settings → Secrets**, set `DATA_URL = "https://..."` pointing to an unlisted/private `.duckdb`, `.parquet`, or `.csv` file, **or**
+   - **Sidebar Upload:** Leave `DATA_URL` unset and upload one or multiple `.duckdb`, `.parquet`, or `.csv` files (for example, all 12 monthly CSVs at once) directly in the dashboard sidebar from any browser or device.
+4. Open the generated `https://*.streamlit.app` URL from another device or an incognito browser to confirm it loads without logging into your laptop.
 
 ## 9. Docker Configuration
 
