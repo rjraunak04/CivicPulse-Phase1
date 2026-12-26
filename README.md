@@ -83,6 +83,8 @@ CivicPulse-Phase1/
 ├── .github/
 │   └── workflows/
 │       └── ci.yml
+├── .streamlit/
+│   └── config.toml                    # Streamlit theme & browser config (secrets stay gitignored)
 │
 ├── dashboard/
 │   └── app.py
@@ -92,6 +94,10 @@ CivicPulse-Phase1/
 │   ├── clean/
 │   └── processed/                 # DuckDB database and outputs
 │
+│   ├── __init__.py
+│   ├── app.py                         # Interactive Streamlit + Plotly dashboard UI
+│   └── data.py                        # Non-PII data loading, normalization, and aggregations
+├── data/                              # Local only (gitignored for client data protection)
 ├── docs/
 │   ├── Client Questions.docx
 │   ├── design.docx
@@ -105,18 +111,25 @@ CivicPulse-Phase1/
 │   ├── ingest.py                  # Monthly ingestion and accounting
 │   ├── validate.py                # Complaint validation
 │   └── rejects.py                 # Rejection persistence
+│   ├── ingest.py                      # Monthly CSV ingestion into DuckDB
+│   ├── rejects.py                     # Rejected-record persistence (excluding PII)
+│   └── validate.py                    # Complaint validation engine
 │
 ├── sql/
 │
 ├── tests/
 │   ├── test_ingest.py
 │   ├── test_repeat_load.py
+│   ├── test_dashboard.py
+│   ├── test_ingest.py
 │   ├── test_rejects.py
 │   └── test_validation.py
 │
+├── app.py                             # Root Streamlit entry point (`streamlit run app.py`)
 ├── Dockerfile
 ├── Makefile
 ├── pipeline.py                    # Pipeline CLI
+├── pipeline.py                        # Pipeline CLI entry point (`--file`, `--db`, `--force`)
 ├── requirements.txt
 └── .gitignore
 ```
@@ -137,6 +150,17 @@ Some directories are reserved for upcoming implementation and may remain empty u
 | `dashboard/` | Streamlit dashboard |
 | `docs/` | Project documentation and schema design |
 | `.github/workflows/` | GitHub Actions CI automation |
+| `app.py` | Root Streamlit entry point for local launch and Streamlit Community Cloud |
+| `dashboard/` | Streamlit UI (`app.py`) and non-PII analytics/normalization layer (`data.py`) |
+| `pipeline/` | Data ingestion (`ingest.py`), validation (`validate.py`), and rejects (`rejects.py`) |
+| `sql/` | SQL queries and analytical transformations |
+| `metrics/` | Centralised service performance calculations |
+| `notebooks/` | Exploratory data analysis |
+| `tests/` | Automated ingestion, validation, rejects, and dashboard tests |
+| `data/` | Local gitignored data storage (`data/raw/` CSVs and `data/processed/civicpulse.duckdb`) |
+| `docs/` | Project documentation |
+| `.github/workflows/` | GitHub Actions automation |
+| `pipeline.py` | Pipeline CLI entry point |
 | `Dockerfile` | Python container configuration |
 | `requirements.txt` | Python dependencies |
 
@@ -315,7 +339,7 @@ python -m pip install -r requirements.txt
 python -m pip check
 ```
 
-## 8. Running the Pipeline
+## 8. Running the Pipeline & Dashboard
 
 ### Step 1: Stage Client Files Locally
 
