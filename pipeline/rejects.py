@@ -161,6 +161,8 @@ def persist_rejections(
             f"Missing source columns: {missing}"
         )
 
+    create_rejects_tables(connection)
+
     row_numbers = _validate_row_numbers(
         source_row_numbers,
         len(rejected),

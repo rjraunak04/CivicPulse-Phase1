@@ -1,5 +1,6 @@
 
 import pandas as pd
+import pandera.pandas as pa
 import pytest
 
 from pandera.errors import SchemaErrors
@@ -39,6 +40,22 @@ def test_valid_complaint_records():
             "complaint_id": [1, 2],
             "category": ["Leakage", "No Water"],
             "zone": ["Zone A", "Zone B"],
+        }
+    )
+
+
+@pytest.fixture
+def valid_data():
+    return pd.DataFrame(
+        {
+            "COMP_NO": ["C001", "C002"],
+            "REG_DT": ["01/01/2026", "02/01/2026"],
+            "CLOSE_DT": ["05/01/2026", "06/01/2026"],
+            "COMP_TYPE": ["Leakage", "No Water"],
+            "ZONE": ["Zone A", "Zone B"],
+            "STATUS": ["Closed", "Closed"],
+            "SOURCE": ["Phone", "Web"],
+            "RESOLVED_DT": ["05/01/2026", "06/01/2026"],
         }
     )
 
