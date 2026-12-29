@@ -39,6 +39,8 @@ PII_COLUMNS = ("CONSUMER", "MOBILE", "LOCALITY")
 
 OPEN_STATUSES = {"OPEN", "IN PROGRESS"}
 COMPLETED_STATUSES = {"CLOSED", "RESOLVED"}
+RESOLVED_CUTOFF_DATE = pd.Timestamp("2026-04-01")  # RESOLVED_DT starts Apr 2026; earlier uses CLOSE_DT - 3d
+PRE_APRIL_LEAKAGE_SLA_HOURS = 48.0  # Leakage target before 1 Apr 2026 per client rule
 
 DEFAULT_SLA_TARGETS: dict[str, float] = {
     "LEAKAGE": 24.0,
@@ -238,17 +240,30 @@ def normalize_complaints(
 
     df["reg_dt"] = parse_mixed_dates(df["REG_DT"])  # Parse registration timestamps
     df["close_dt"] = parse_mixed_dates(df["CLOSE_DT"])  # Parse closure timestamps
+    df["resolved_dt"] = parse_mixed_dates(df["RESOLVED_DT"])  # Parse repair resolution timestamps
     df["reg_date"] = df["reg_dt"].dt.date  # Extract date-only for date filter bounds
     df["close_date"] = df["close_dt"].dt.date
 
     df["is_completed"] = df["status"].isin(COMPLETED_STATUSES)  # CLOSED or RESOLVED
     df["is_open"] = df["status"].isin(OPEN_STATUSES)  # OPEN or IN PROGRESS
 
-    raw_hours = (df["close_dt"] - df["reg_dt"]).dt.total_seconds() / 3600.0  # Duration in hours
+    pre_april = df["reg_dt"].notna() & (df["reg_dt"] < RESOLVED_CUTOFF_DATE)
+    # Use RESOLVED_DT from Apr 2026 onward; use CLOSE_DT - 3 days for Nov 2025 - Mar 2026.
+    df["effective_resolved_dt"] = df["resolved_dt"].where(
+        ~pre_april, df["close_dt"] - pd.Timedelta(days=3)
+    )
+
+    raw_hours = (
+        df["effective_resolved_dt"] - df["reg_dt"]
+    ).dt.total_seconds() / 3600.0  # Duration in hours from REG_DT to effective RESOLVED
     valid_duration = df["is_completed"] & raw_hours.notna() & raw_hours.ge(0)
     df["resolution_hours"] = np.where(valid_duration, raw_hours, np.nan)
 
     df["sla_target_hours"] = df["category"].map(targets)  # Lookup target hours per category
+    if sla_targets is None:  # Apply 48h leakage SLA before Apr 2026, 24h from Apr 2026
+        leak_pre_april = pre_april & (df["category"] == "LEAKAGE")
+        df.loc[leak_pre_april, "sla_target_hours"] = PRE_APRIL_LEAKAGE_SLA_HOURS
+
     eligible = df["resolution_hours"].notna() & df["sla_target_hours"].notna()
     df["within_sla"] = pd.Series(pd.NA, index=df.index, dtype="boolean")
     df.loc[eligible, "within_sla"] = (  # Flag True when resolved within allowed SLA hours
@@ -264,9 +279,12 @@ def filter_complaints(
     categories: Iterable[str] | None = None,
     zones: Iterable[str] | None = None,
     include_billing: bool = False,
+    include_tanker: bool = False,
 ) -> pd.DataFrame:
-    """Apply date, category, and zone filters while excluding TEST records."""
+    """Apply date, category, and zone filters while excluding TEST, TANKER REQUEST, and BILLING."""
     df = dataframe[dataframe["category"] != "TEST"].copy()
+    if not include_tanker:
+        df = df[df["category"] != "TANKER REQUEST"]
     if not include_billing:
         df = df[df["category"] != "BILLING"]
 

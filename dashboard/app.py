@@ -123,7 +123,7 @@ def _render_filters(df: pd.DataFrame) -> tuple[date | None, date | None, list[st
         value=False,
     )
 
-    available_df = df[df["category"] != "TEST"]  # Always exclude TEST rows
+    available_df = df[~df["category"].isin(["TEST", "TANKER REQUEST"])]  # Exclude TEST & Tanker Requests
     if not include_billing:
         available_df = available_df[available_df["category"] != "BILLING"]
 

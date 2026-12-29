@@ -25,7 +25,7 @@ def _synthetic_raw_df() -> pd.DataFrame:
             {
                 "COMP_NO": "KJ1001",
                 "REG_DT": "01-11-2025 08:00",
-                "CLOSE_DT": "01-11-2025 18:00",
+                "CLOSE_DT": "04-11-2025 18:00",
                 "RESOLVED_DT": None,
                 "COMP_TYPE": "Leakage - Main Line",
                 "ZONE": "Z-01",
@@ -38,7 +38,7 @@ def _synthetic_raw_df() -> pd.DataFrame:
             {
                 "COMP_NO": "KJ1002",
                 "REG_DT": "2025-11-02T09:00:00",
-                "CLOSE_DT": "2025-11-05T12:00:00",
+                "CLOSE_DT": "2025-11-08T12:00:00",
                 "RESOLVED_DT": None,
                 "COMP_TYPE": "LOW PR.",
                 "ZONE": "ZONE-4",
@@ -64,7 +64,7 @@ def _synthetic_raw_df() -> pd.DataFrame:
             {
                 "COMP_NO": "KJ1004",
                 "REG_DT": "03-11-2025 11:00",
-                "CLOSE_DT": "03-11-2025 15:00",
+                "CLOSE_DT": "06-11-2025 15:00",
                 "RESOLVED_DT": None,
                 "COMP_TYPE": "Chamber overflow",
                 "ZONE": "ZONE 7A",
@@ -77,7 +77,7 @@ def _synthetic_raw_df() -> pd.DataFrame:
             {
                 "COMP_NO": "KJ1005",
                 "REG_DT": "03-11-2025 12:00",
-                "CLOSE_DT": "03-11-2025 13:00",
+                "CLOSE_DT": "06-11-2025 13:00",
                 "RESOLVED_DT": None,
                 "COMP_TYPE": "TEST",
                 "ZONE": "ZONE 1",
@@ -90,7 +90,7 @@ def _synthetic_raw_df() -> pd.DataFrame:
             {
                 "COMP_NO": "KJ1006",
                 "REG_DT": "04-11-2025 09:00",
-                "CLOSE_DT": "04-11-2025 10:00",
+                "CLOSE_DT": "07-11-2025 10:00",
                 "RESOLVED_DT": None,
                 "COMP_TYPE": "BILLING",
                 "ZONE": "ZONE 2",
@@ -99,6 +99,19 @@ def _synthetic_raw_df() -> pd.DataFrame:
                 "CONSUMER": "Synthetic F",
                 "MOBILE": "0000000006",
                 "LOCALITY": "Area F",
+            },
+            {
+                "COMP_NO": "KJ1007",
+                "REG_DT": "04-11-2025 10:00",
+                "CLOSE_DT": "07-11-2025 11:00",
+                "RESOLVED_DT": None,
+                "COMP_TYPE": "TANKER REQUEST",
+                "ZONE": "ZONE 2",
+                "STATUS": "CLOSED",
+                "SOURCE": "APP",
+                "CONSUMER": "Synthetic G",
+                "MOBILE": "0000000007",
+                "LOCALITY": "Area G",
             },
         ]
     )
@@ -125,6 +138,7 @@ def test_normalize_complaints_maps_variants_and_excludes_pii():
         "SEWER OVERFLOW",
         "TEST",
         "BILLING",
+        "TANKER REQUEST",
     ]
     assert list(normalized["zone"]) == [
         "ZONE 1",
@@ -133,10 +147,45 @@ def test_normalize_complaints_maps_variants_and_excludes_pii():
         "ZONE 7A",
         "ZONE 1",
         "ZONE 2",
+        "ZONE 2",
     ]
     assert bool(normalized.loc[0, "within_sla"]) is True
     assert bool(normalized.loc[1, "within_sla"]) is False
     assert bool(normalized.loc[3, "within_sla"]) is True
+
+
+def test_pre_april_close_minus_3d_and_leakage_sla_transition():
+    df = pd.DataFrame(
+        [
+            {
+                "COMP_NO": "KJ_MAR",
+                "REG_DT": "15-03-2026 08:00",
+                "CLOSE_DT": "19-03-2026 20:00",  # -3d = 16-03 20:00 -> 36h <= 48h SLA
+                "RESOLVED_DT": None,
+                "COMP_TYPE": "LEAKAGE",
+                "ZONE": "ZONE 1",
+                "STATUS": "CLOSED",
+                "SOURCE": "APP",
+            },
+            {
+                "COMP_NO": "KJ_APR",
+                "REG_DT": "15-04-2026 08:00",
+                "CLOSE_DT": "19-04-2026 20:00",
+                "RESOLVED_DT": "16-04-2026 20:00",  # 36h > 24h SLA from Apr 1
+                "COMP_TYPE": "LEAKAGE",
+                "ZONE": "ZONE 1",
+                "STATUS": "RESOLVED",
+                "SOURCE": "APP",
+            },
+        ]
+    )
+    norm = normalize_complaints(df)
+    assert norm.loc[0, "resolution_hours"] == 36.0
+    assert norm.loc[0, "sla_target_hours"] == 48.0
+    assert bool(norm.loc[0, "within_sla"]) is True
+    assert norm.loc[1, "resolution_hours"] == 36.0
+    assert norm.loc[1, "sla_target_hours"] == 24.0
+    assert bool(norm.loc[1, "within_sla"]) is False
 
 
 def test_filters_update_ranked_table_and_trends():
@@ -171,8 +220,8 @@ def test_filters_update_ranked_table_and_trends():
 
     daily_trend = build_trend_series(all_active, freq="D")
     assert daily_trend["registered"].sum() == 4
-    # On Nov 3, both KJ1002 (closed Nov 5) and KJ1003 (open) were active in backlog.
-    assert list(daily_trend["open_backlog"]) == [0, 1, 2]
+    # On Nov 3, KJ1001 (closed Nov 4), KJ1002 (closed Nov 8), KJ1003 (open), KJ1004 (closed Nov 6) were active.
+    assert list(daily_trend["open_backlog"]) == [1, 2, 4]
 
     monthly_trend = build_trend_series(all_active, freq="ME")
     assert len(monthly_trend) == 1
