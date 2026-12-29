@@ -43,28 +43,10 @@ def test_valid_complaint_records():
         }
     )
 
+    validated_data = complaint_schema.validate(valid_data)
 
-@pytest.fixture
-def valid_data():
-    return pd.DataFrame(
-        {
-            "COMP_NO": ["C001", "C002"],
-            "REG_DT": ["01/01/2026", "02/01/2026"],
-            "CLOSE_DT": ["05/01/2026", "06/01/2026"],
-            "COMP_TYPE": ["Leakage", "No Water"],
-            "ZONE": ["Zone A", "Zone B"],
-            "STATUS": ["Closed", "Closed"],
-            "SOURCE": ["Phone", "Web"],
-            "RESOLVED_DT": ["05/01/2026", "06/01/2026"],
-        }
-    )
+    assert len(validated_data) == 2
 
-
-def test_valid_records_are_accepted(valid_data):
-    result = validate_complaints(valid_data)
-
-    assert len(result["valid"]) == 2
-    assert len(result["rejected"]) == 0
 
 def test_invalid_complaint_records():
     invalid_data = pd.DataFrame(
