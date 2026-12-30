@@ -37,9 +37,11 @@ def _prepare(dataframe: pd.DataFrame) -> pd.DataFrame:
         result["STATUS"].astype("string").str.strip().str.upper()
     )
 
-    # Exclude TEST category rows, not entire complaint IDs.
+    # Exclude non-service-request categories, not entire complaint IDs.
     result = result[
-        result["COMP_TYPE"].str.upper().ne("TEST").fillna(False)
+        ~result["COMP_TYPE"].str.upper().isin(
+            ["TEST", "TANKER REQUEST", "BILLING"]
+        ).fillna(False)
     ]
 
     # Exclude missing or empty complaint references.

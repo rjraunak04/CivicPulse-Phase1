@@ -55,6 +55,17 @@ def test_complaint_volume_excludes_test(complaints):
     assert complaint_volume(complaints) == 5
 
 
+def test_complaint_volume_excludes_tanker_and_billing():
+    data = pd.DataFrame({
+        "COMP_NO": ["C1", "C2", "C3", "C4"],
+        "COMP_TYPE": ["Leakage", "TANKER REQUEST", "Billing", "TEST"],
+        "STATUS": ["CLOSED"] * 4,
+    })
+
+    assert complaint_volume(data) == 1
+    assert open_backlog(data) == 0
+
+
 def test_complaint_volume_counts_distinct_ids(complaints):
     duplicate = pd.concat(
         [complaints, complaints.iloc[[0]]],

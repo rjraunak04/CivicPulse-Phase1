@@ -260,9 +260,9 @@ def normalize_complaints(
     df["resolution_hours"] = np.where(valid_duration, raw_hours, np.nan)
 
     df["sla_target_hours"] = df["category"].map(targets)  # Lookup target hours per category
-    if sla_targets is None:  # Apply 48h leakage SLA before Apr 2026, 24h from Apr 2026
-        leak_pre_april = pre_april & (df["category"] == "LEAKAGE")
-        df.loc[leak_pre_april, "sla_target_hours"] = PRE_APRIL_LEAKAGE_SLA_HOURS
+    # The pre-April leakage rule is fixed by the client agreement.
+    leak_pre_april = pre_april & (df["category"] == "LEAKAGE")
+    df.loc[leak_pre_april, "sla_target_hours"] = PRE_APRIL_LEAKAGE_SLA_HOURS
 
     eligible = df["resolution_hours"].notna() & df["sla_target_hours"].notna()
     df["within_sla"] = pd.Series(pd.NA, index=df.index, dtype="boolean")
