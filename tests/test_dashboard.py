@@ -227,6 +227,10 @@ def test_separate_tanker_and_billing_reports_and_month_snapshot():
 def test_filters_update_ranked_table_and_trends():
     normalized = normalize_complaints(_synthetic_raw_df())
 
+    kpis_direct = compute_kpis(normalized)
+    assert kpis_direct["registered_complaints"] == 4
+    assert kpis_direct["open_backlog"] == 1
+
     all_active = filter_complaints(normalized)
     assert len(all_active) == 4  # TEST and BILLING excluded by default
 
@@ -256,8 +260,9 @@ def test_filters_update_ranked_table_and_trends():
 
     daily_trend = build_trend_series(all_active, freq="D")
     assert daily_trend["registered"].sum() == 4
-    # On Nov 3, KJ1001 (closed Nov 4), KJ1002 (closed Nov 8), KJ1003 (open), KJ1004 (closed Nov 6) were active.
-    assert list(daily_trend["open_backlog"]) == [1, 2, 4]
+    # On Nov 3, KJ1002 remains open after its fallback resolution date
+    # and KJ1003 is open; KJ1001 and KJ1004 have effective resolutions.
+    assert list(daily_trend["open_backlog"]) == [0, 1, 2]
 
     monthly_trend = build_trend_series(all_active, freq="ME")
     assert len(monthly_trend) == 1

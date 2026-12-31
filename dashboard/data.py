@@ -317,11 +317,19 @@ def filter_complaints(
     return df
 
 
-def compute_kpis(dataframe: pd.DataFrame) -> dict[str, Any]:
-    """Compute top-level KPI metrics on the filtered complaint DataFrame."""
+def _service_complaint_rows(dataframe: pd.DataFrame) -> pd.DataFrame:
+    """Apply the shared complaint exclusions and valid-reference rule."""
     valid_ids = dataframe[
-        dataframe["comp_no"].notna() & dataframe["comp_no"].ne("")
+        dataframe["comp_no"].notna()
+        & dataframe["comp_no"].ne("")
+        & ~dataframe["category"].isin(["TEST", "TANKER REQUEST", "BILLING"])
     ]
+    return valid_ids.drop_duplicates(subset=["comp_no"], keep="first")
+
+
+def compute_kpis(dataframe: pd.DataFrame) -> dict[str, Any]:
+    """Compute top-level KPI metrics on normalized complaint data."""
+    valid_ids = _service_complaint_rows(dataframe)
     registered = int(valid_ids["comp_no"].nunique())
     completed = int(valid_ids.loc[valid_ids["is_completed"], "comp_no"].nunique())
     open_backlog = int(valid_ids.loc[valid_ids["is_open"], "comp_no"].nunique())
@@ -368,8 +376,9 @@ def build_ranked_area_table(dataframe: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame(columns=columns)
 
     rows: list[dict[str, Any]] = []
-    for zone_name, group in dataframe.groupby("zone", dropna=False):
-        valid_ids = group[group["comp_no"].notna() & group["comp_no"].ne("")]
+    service_data = _service_complaint_rows(dataframe)
+    for zone_name, group in service_data.groupby("zone", dropna=False):
+        valid_ids = group
         registered = int(valid_ids["comp_no"].nunique())
         completed = int(valid_ids.loc[valid_ids["is_completed"], "comp_no"].nunique())
         open_count = int(valid_ids.loc[valid_ids["is_open"], "comp_no"].nunique())
@@ -426,7 +435,8 @@ def build_trend_series(
         "sla_compliance_pct",
         "open_backlog",
     ]
-    dated = dataframe[dataframe["reg_dt"].notna()].copy()
+    dated = _service_complaint_rows(dataframe)
+    dated = dated[dated["reg_dt"].notna()].copy()
     if dated.empty:
         return pd.DataFrame(columns=columns)
 
@@ -443,21 +453,23 @@ def build_trend_series(
     grid = pd.DataFrame({"period": all_periods.start_time})
 
     reg_counts = (
-        dated.groupby("reg_period")
-        .size()
+        dated.groupby("reg_period")["comp_no"]
+        .nunique()
         .rename("registered")
         .reset_index()
         .rename(columns={"reg_period": "period"})
     )
 
-    completed_df = dated[dated["is_completed"] & dated["close_dt"].notna()].copy()
+    completed_df = dated[
+        dated["is_completed"] & dated["effective_resolved_dt"].notna()
+    ].copy()
     if not completed_df.empty:
         completed_df["close_period"] = (
-            completed_df["close_dt"].dt.to_period(period_code).dt.start_time
+            completed_df["effective_resolved_dt"].dt.to_period(period_code).dt.start_time
         )
         comp_counts = (
-            completed_df.groupby("close_period")
-            .size()
+            completed_df.groupby("close_period")["comp_no"]
+            .nunique()
             .rename("completed")
             .reset_index()
             .rename(columns={"close_period": "period"})
@@ -490,16 +502,16 @@ def build_trend_series(
     # Calculate open backlog at each period end among filtered complaints.
     period_ends = all_periods.end_time
     reg_ns = dated["reg_dt"].to_numpy()
-    close_ns = dated["close_dt"].to_numpy()
+    effective_ns = dated["effective_resolved_dt"].to_numpy()
     is_comp_arr = dated["is_completed"].to_numpy()
 
     backlog_counts: list[int] = []
     for p_end in period_ends:
         p_end_np = np.datetime64(p_end)
         active = (reg_ns <= p_end_np) & (
-            (~is_comp_arr) | np.isnat(close_ns) | (close_ns > p_end_np)
+            (~is_comp_arr) | np.isnat(effective_ns) | (effective_ns > p_end_np)
         )
-        backlog_counts.append(int(active.sum()))
+        backlog_counts.append(int(dated.loc[active, "comp_no"].nunique()))
 
     merged["open_backlog"] = backlog_counts
     return merged
@@ -568,23 +580,20 @@ def build_month_end_snapshot(
     snapshot = snapshot.normalize()
     snapshot_end = snapshot + pd.Timedelta(days=1) - pd.Timedelta(nanoseconds=1)
 
-    valid = dataframe[
-        dataframe["comp_no"].notna()
-        & dataframe["comp_no"].ne("")
-        & dataframe["reg_dt"].notna()
-        & (dataframe["reg_dt"] <= snapshot_end)
+    valid = _service_complaint_rows(dataframe)
+    valid = valid[
+        valid["reg_dt"].notna()
+        & (valid["reg_dt"] <= snapshot_end)
     ].copy()
 
-    snapshot_complaints = valid[
-        ~valid["category"].isin(["TEST", "TANKER REQUEST", "BILLING"])
-    ]
+    snapshot_complaints = valid
     active_backlog = snapshot_complaints[
         snapshot_complaints["is_open"]
         | (
             snapshot_complaints["is_completed"]
             & (
-                snapshot_complaints["close_dt"].isna()
-                | (snapshot_complaints["close_dt"] > snapshot_end)
+                snapshot_complaints["effective_resolved_dt"].isna()
+                | (snapshot_complaints["effective_resolved_dt"] > snapshot_end)
             )
         )
     ]

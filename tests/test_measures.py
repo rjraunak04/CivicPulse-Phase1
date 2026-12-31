@@ -82,6 +82,14 @@ def test_complaint_volume_counts_distinct_ids(complaints):
     assert complaint_volume(duplicate) == 5
 
 
+def test_resolution_measures_count_distinct_complaint_ids(complaints):
+    duplicate = pd.concat(
+        [complaints, complaints.iloc[[0]].assign(CLOSE_DT="04-01-2026 09:00")],
+        ignore_index=True,
+    )
+    assert median_resolution_hours(duplicate, "CLOSE_DT") == pytest.approx(2.0)
+
+
 def test_open_backlog(complaints):
     assert open_backlog(complaints) == 2
 

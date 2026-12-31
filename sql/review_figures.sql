@@ -59,6 +59,7 @@ WITH parsed AS (
         END AS resolved_ts
     FROM raw_complaints
     WHERE UPPER(TRIM(COALESCE(COMP_TYPE, ''))) NOT IN ('TEST', 'TANKER REQUEST', 'BILLING')
+      AND NULLIF(TRIM(COMP_NO), '') IS NOT NULL
 ),
 effective AS (
     SELECT

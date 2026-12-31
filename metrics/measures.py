@@ -86,6 +86,8 @@ def _durations_from_prepared(
             f"Missing date columns: {sorted(missing)}"
         )
 
+    data = data.drop_duplicates(subset=["COMP_NO"], keep="first")
+
     effective_end = _effective_resolution_dates(data, end_date_col)
     completed = data[data["STATUS"].isin(COMPLETED_STATUSES)].copy()
     if completed.empty:
