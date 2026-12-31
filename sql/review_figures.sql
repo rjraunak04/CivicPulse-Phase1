@@ -65,9 +65,11 @@ effective AS (
         status,
         reg_ts,
         CASE
-            WHEN reg_ts < TIMESTAMP '2026-04-01'
+            WHEN resolved_ts IS NOT NULL THEN resolved_ts
+            WHEN reg_ts IS NOT NULL
+             AND reg_ts < TIMESTAMP '2026-04-01'
                 THEN close_ts - INTERVAL '3 days'
-            ELSE resolved_ts
+            ELSE NULL
         END AS effective_resolved_ts
     FROM parsed
 ),

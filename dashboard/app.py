@@ -14,6 +14,8 @@ from dashboard.data import (
     DEFAULT_DB_PATH,
     build_ranked_area_table,
     build_trend_series,
+    build_tanker_report_by_zone,
+    build_billing_report_by_month,
     compute_kpis,
     filter_complaints,
     get_configured_data_url,
@@ -339,6 +341,24 @@ def main() -> None:
 
     trend_df = build_trend_series(filtered_df, freq=freq)  # Compute time-series trends
     _render_trends_section(trend_df, freq=freq)  # Display volume & SLA/backlog charts
+
+    st.divider()
+    st.subheader("Separate Service Requests")
+    tanker_col, billing_col = st.columns(2)
+    with tanker_col:
+        tanker_report = build_tanker_report_by_zone(raw_df)
+        st.write("Tanker Requests by Zone")
+        if tanker_report.empty:
+            st.info("No tanker requests match the dataset.")
+        else:
+            st.dataframe(tanker_report, width="stretch", hide_index=True)
+    with billing_col:
+        billing_report = build_billing_report_by_month(raw_df)
+        st.write("Billing Records by Month")
+        if billing_report.empty:
+            st.info("No billing records match the dataset.")
+        else:
+            st.dataframe(billing_report, width="stretch", hide_index=True)
 
 
 if __name__ == "__main__":

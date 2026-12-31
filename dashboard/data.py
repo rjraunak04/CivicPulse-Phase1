@@ -248,9 +248,12 @@ def normalize_complaints(
     df["is_open"] = df["status"].isin(OPEN_STATUSES)  # OPEN or IN PROGRESS
 
     pre_april = df["reg_dt"].notna() & (df["reg_dt"] < RESOLVED_CUTOFF_DATE)
-    # Use RESOLVED_DT from Apr 2026 onward; use CLOSE_DT - 3 days for Nov 2025 - Mar 2026.
+    # RESOLVED_DT wins wherever it exists. Historical records without it use
+    # CLOSE_DT - 3 days; April 2026 onward records have no fallback.
+    historical_fallback = df["close_dt"] - pd.Timedelta(days=3)
     df["effective_resolved_dt"] = df["resolved_dt"].where(
-        ~pre_april, df["close_dt"] - pd.Timedelta(days=3)
+        df["resolved_dt"].notna(),
+        historical_fallback.where(pre_april),
     )
 
     raw_hours = (
@@ -261,7 +264,11 @@ def normalize_complaints(
 
     df["sla_target_hours"] = df["category"].map(targets)  # Lookup target hours per category
     # The pre-April leakage rule is fixed by the client agreement.
-    leak_pre_april = pre_april & (df["category"] == "LEAKAGE")
+    effective_pre_april = (
+        df["effective_resolved_dt"].notna()
+        & (df["effective_resolved_dt"] < RESOLVED_CUTOFF_DATE)
+    )
+    leak_pre_april = effective_pre_april & (df["category"] == "LEAKAGE")
     df.loc[leak_pre_april, "sla_target_hours"] = PRE_APRIL_LEAKAGE_SLA_HOURS
 
     eligible = df["resolution_hours"].notna() & df["sla_target_hours"].notna()
@@ -496,6 +503,158 @@ def build_trend_series(
 
     merged["open_backlog"] = backlog_counts
     return merged
+
+
+def build_tanker_report_by_zone(dataframe: pd.DataFrame) -> pd.DataFrame:
+    """Count distinct tanker requests separately by zone."""
+    columns = ["Zone", "Tanker Requests"]
+    if dataframe.empty:
+        return pd.DataFrame(columns=columns)
+
+    tanker = dataframe[
+        dataframe["category"].eq("TANKER REQUEST")
+        & dataframe["comp_no"].notna()
+        & dataframe["comp_no"].ne("")
+    ]
+    if tanker.empty:
+        return pd.DataFrame(columns=columns)
+
+    report = (
+        tanker.groupby("zone", dropna=False)["comp_no"]
+        .nunique()
+        .rename("Tanker Requests")
+        .reset_index()
+        .rename(columns={"zone": "Zone"})
+        .sort_values(["Tanker Requests", "Zone"], ascending=[False, True])
+        .reset_index(drop=True)
+    )
+    return report
+
+
+def build_billing_report_by_month(dataframe: pd.DataFrame) -> pd.DataFrame:
+    """Count distinct billing records separately by registration month."""
+    columns = ["Month", "Billing Records"]
+    if dataframe.empty:
+        return pd.DataFrame(columns=columns)
+
+    billing = dataframe[
+        dataframe["category"].eq("BILLING")
+        & dataframe["comp_no"].notna()
+        & dataframe["comp_no"].ne("")
+    ].copy()
+    if billing.empty:
+        return pd.DataFrame(columns=columns)
+
+    billing["month"] = billing["reg_dt"].dt.to_period("M").astype("string")
+    report = (
+        billing.dropna(subset=["month"])
+        .groupby("month", dropna=False)["comp_no"]
+        .nunique()
+        .rename("Billing Records")
+        .reset_index()
+        .rename(columns={"month": "Month"})
+        .sort_values("Month")
+        .reset_index(drop=True)
+    )
+    return report
+
+
+def build_month_end_snapshot(
+    dataframe: pd.DataFrame,
+    snapshot_date: date | pd.Timestamp | str,
+) -> dict[str, Any]:
+    """Build one fixed month-end KPI snapshot without changing input data."""
+    snapshot = pd.Timestamp(snapshot_date)
+    snapshot = snapshot.normalize()
+    snapshot_end = snapshot + pd.Timedelta(days=1) - pd.Timedelta(nanoseconds=1)
+
+    valid = dataframe[
+        dataframe["comp_no"].notna()
+        & dataframe["comp_no"].ne("")
+        & dataframe["reg_dt"].notna()
+        & (dataframe["reg_dt"] <= snapshot_end)
+    ].copy()
+
+    snapshot_complaints = valid[
+        ~valid["category"].isin(["TEST", "TANKER REQUEST", "BILLING"])
+    ]
+    active_backlog = snapshot_complaints[
+        snapshot_complaints["is_open"]
+        | (
+            snapshot_complaints["is_completed"]
+            & (
+                snapshot_complaints["close_dt"].isna()
+                | (snapshot_complaints["close_dt"] > snapshot_end)
+            )
+        )
+    ]
+
+    return {
+        "snapshot_date": snapshot.date().isoformat(),
+        "registered_complaints": int(snapshot_complaints["comp_no"].nunique()),
+        "open_backlog": int(active_backlog["comp_no"].nunique()),
+        "median_resolution_hours": (
+            float(snapshot_complaints["resolution_hours"].dropna().median())
+            if not snapshot_complaints["resolution_hours"].dropna().empty
+            else float("nan")
+        ),
+        "p90_resolution_hours": (
+            float(snapshot_complaints["resolution_hours"].dropna().quantile(0.90))
+            if not snapshot_complaints["resolution_hours"].dropna().empty
+            else float("nan")
+        ),
+    }
+
+
+def store_month_end_snapshot(
+    db_path: str | Path,
+    dataframe: pd.DataFrame,
+    snapshot_date: date | pd.Timestamp | str,
+    source_version: str = "v1",
+) -> dict[str, Any]:
+    """Append an immutable snapshot version to DuckDB."""
+    snapshot = build_month_end_snapshot(dataframe, snapshot_date)
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    with duckdb.connect(str(path)) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS month_end_snapshots (
+                snapshot_date DATE,
+                version INTEGER,
+                source_version VARCHAR,
+                registered_complaints BIGINT,
+                open_backlog BIGINT,
+                median_resolution_hours DOUBLE,
+                p90_resolution_hours DOUBLE
+            )
+            """
+        )
+        next_version = conn.execute(
+            "SELECT COALESCE(MAX(version), 0) + 1 "
+            "FROM month_end_snapshots "
+            "WHERE snapshot_date = ?",
+            [snapshot["snapshot_date"]],
+        ).fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO month_end_snapshots VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                snapshot["snapshot_date"],
+                next_version,
+                source_version,
+                snapshot["registered_complaints"],
+                snapshot["open_backlog"],
+                snapshot["median_resolution_hours"],
+                snapshot["p90_resolution_hours"],
+            ],
+        )
+
+    snapshot["version"] = int(next_version)
+    snapshot["source_version"] = source_version
+    return snapshot
 
 
 def get_configured_data_url() -> str | None:

@@ -76,39 +76,66 @@ def _durations_from_prepared(
     data: pd.DataFrame,
     end_date_col: str,
 ) -> pd.Series:
-    """Calculate durations from an already prepared DataFrame."""
+    """Calculate effective resolution durations from a prepared DataFrame."""
 
     required = {"REG_DT", end_date_col}
-    missing = required.difference(data.columns)
 
+    missing = required.difference(data.columns)
     if missing:
         raise ValueError(
             f"Missing date columns: {sorted(missing)}"
         )
 
-    completed = data[
-        data["STATUS"].isin(COMPLETED_STATUSES)
-    ].copy()
+    effective_end = _effective_resolution_dates(data, end_date_col)
+    completed = data[data["STATUS"].isin(COMPLETED_STATUSES)].copy()
+    if completed.empty:
+        return pd.Series(dtype="float64")
+
+    effective = effective_end.loc[completed.index]
+    start = pd.to_datetime(
+        completed["REG_DT"], format="mixed", errors="coerce", dayfirst=True
+    )
+    hours = (effective - start).dt.total_seconds() / 3600
+    return hours[hours.notna() & hours.ge(0)]
+
+
+def _effective_resolution_dates(
+    data: pd.DataFrame,
+    end_date_col: str,
+) -> pd.Series:
+    """Resolve the agreed endpoint for every prepared row."""
+    if "REG_DT" not in data.columns:
+        raise ValueError("Missing date columns: ['REG_DT']")
 
     start = pd.to_datetime(
-        completed["REG_DT"],
-        format="mixed",
-        errors="coerce",
-        dayfirst=True,
+        data["REG_DT"], format="mixed", errors="coerce", dayfirst=True
     )
+    resolved = pd.Series(pd.NaT, index=data.index, dtype="datetime64[ns]")
+    if "RESOLVED_DT" in data.columns:
+        resolved = pd.to_datetime(
+            data["RESOLVED_DT"],
+            format="mixed",
+            errors="coerce",
+            dayfirst=True,
+        )
 
-    end = pd.to_datetime(
-        completed[end_date_col],
-        format="mixed",
-        errors="coerce",
-        dayfirst=True,
-    )
+    effective = resolved.copy()
+    cutoff = pd.Timestamp("2026-04-01")
+    pre_april = start.notna() & (start < cutoff)
 
-    hours = (end - start).dt.total_seconds() / 3600
-
-    return hours[
-        hours.notna() & hours.ge(0)
-    ]
+    if end_date_col != "RESOLVED_DT" and "CLOSE_DT" in data.columns:
+        close = pd.to_datetime(
+            data["CLOSE_DT"],
+            format="mixed",
+            errors="coerce",
+            dayfirst=True,
+        )
+        historical_fallback = close - pd.Timedelta(days=3)
+        effective = effective.where(
+            effective.notna(),
+            historical_fallback.where(pre_april),
+        )
+    return effective
 
 
 def _resolution_durations(
@@ -209,6 +236,16 @@ def sla_compliance_rate(
         .str.casefold()
         .map(targets)
     )
+
+    effective_dates = _effective_resolution_dates(data, end_date_col).loc[
+        eligible.index
+    ]
+    leakage_pre_april = (
+        eligible["COMP_TYPE"].str.strip().str.casefold().eq("leakage")
+        & effective_dates.notna()
+        & (effective_dates < pd.Timestamp("2026-04-01"))
+    )
+    eligible.loc[leakage_pre_april, "_allowed_hours"] = 48.0
 
     eligible = eligible.dropna(
         subset=["_allowed_hours"]
