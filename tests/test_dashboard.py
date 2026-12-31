@@ -8,8 +8,11 @@ from streamlit.testing.v1 import AppTest
 import dashboard.app as dashboard_app
 from dashboard.data import (
     PII_COLUMNS,
+    build_billing_report_by_month,
     build_ranked_area_table,
+    build_tanker_report_by_zone,
     build_trend_series,
+    build_month_end_snapshot,
     compute_kpis,
     filter_complaints,
     load_from_bytes,
@@ -25,7 +28,7 @@ def _synthetic_raw_df() -> pd.DataFrame:
             {
                 "COMP_NO": "KJ1001",
                 "REG_DT": "01-11-2025 08:00",
-                "CLOSE_DT": "01-11-2025 18:00",
+                "CLOSE_DT": "04-11-2025 18:00",
                 "RESOLVED_DT": None,
                 "COMP_TYPE": "Leakage - Main Line",
                 "ZONE": "Z-01",
@@ -38,7 +41,7 @@ def _synthetic_raw_df() -> pd.DataFrame:
             {
                 "COMP_NO": "KJ1002",
                 "REG_DT": "2025-11-02T09:00:00",
-                "CLOSE_DT": "2025-11-05T12:00:00",
+                "CLOSE_DT": "2025-11-08T12:00:00",
                 "RESOLVED_DT": None,
                 "COMP_TYPE": "LOW PR.",
                 "ZONE": "ZONE-4",
@@ -64,7 +67,7 @@ def _synthetic_raw_df() -> pd.DataFrame:
             {
                 "COMP_NO": "KJ1004",
                 "REG_DT": "03-11-2025 11:00",
-                "CLOSE_DT": "03-11-2025 15:00",
+                "CLOSE_DT": "06-11-2025 15:00",
                 "RESOLVED_DT": None,
                 "COMP_TYPE": "Chamber overflow",
                 "ZONE": "ZONE 7A",
@@ -77,7 +80,7 @@ def _synthetic_raw_df() -> pd.DataFrame:
             {
                 "COMP_NO": "KJ1005",
                 "REG_DT": "03-11-2025 12:00",
-                "CLOSE_DT": "03-11-2025 13:00",
+                "CLOSE_DT": "06-11-2025 13:00",
                 "RESOLVED_DT": None,
                 "COMP_TYPE": "TEST",
                 "ZONE": "ZONE 1",
@@ -90,7 +93,7 @@ def _synthetic_raw_df() -> pd.DataFrame:
             {
                 "COMP_NO": "KJ1006",
                 "REG_DT": "04-11-2025 09:00",
-                "CLOSE_DT": "04-11-2025 10:00",
+                "CLOSE_DT": "07-11-2025 10:00",
                 "RESOLVED_DT": None,
                 "COMP_TYPE": "BILLING",
                 "ZONE": "ZONE 2",
@@ -99,6 +102,19 @@ def _synthetic_raw_df() -> pd.DataFrame:
                 "CONSUMER": "Synthetic F",
                 "MOBILE": "0000000006",
                 "LOCALITY": "Area F",
+            },
+            {
+                "COMP_NO": "KJ1007",
+                "REG_DT": "04-11-2025 10:00",
+                "CLOSE_DT": "07-11-2025 11:00",
+                "RESOLVED_DT": None,
+                "COMP_TYPE": "TANKER REQUEST",
+                "ZONE": "ZONE 2",
+                "STATUS": "CLOSED",
+                "SOURCE": "APP",
+                "CONSUMER": "Synthetic G",
+                "MOBILE": "0000000007",
+                "LOCALITY": "Area G",
             },
         ]
     )
@@ -125,6 +141,7 @@ def test_normalize_complaints_maps_variants_and_excludes_pii():
         "SEWER OVERFLOW",
         "TEST",
         "BILLING",
+        "TANKER REQUEST",
     ]
     assert list(normalized["zone"]) == [
         "ZONE 1",
@@ -133,14 +150,86 @@ def test_normalize_complaints_maps_variants_and_excludes_pii():
         "ZONE 7A",
         "ZONE 1",
         "ZONE 2",
+        "ZONE 2",
     ]
     assert bool(normalized.loc[0, "within_sla"]) is True
     assert bool(normalized.loc[1, "within_sla"]) is False
     assert bool(normalized.loc[3, "within_sla"]) is True
 
 
+def test_pre_april_close_minus_3d_and_leakage_sla_transition():
+    df = pd.DataFrame(
+        [
+            {
+                "COMP_NO": "KJ_MAR",
+                "REG_DT": "15-03-2026 08:00",
+                "CLOSE_DT": "19-03-2026 20:00",  # -3d = 16-03 20:00 -> 36h <= 48h SLA
+                "RESOLVED_DT": None,
+                "COMP_TYPE": "LEAKAGE",
+                "ZONE": "ZONE 1",
+                "STATUS": "CLOSED",
+                "SOURCE": "APP",
+            },
+            {
+                "COMP_NO": "KJ_MAR_RESOLVED",
+                "REG_DT": "15-03-2026 08:00",
+                "CLOSE_DT": "19-03-2026 20:00",
+                "RESOLVED_DT": "17-03-2026 08:00",
+                "COMP_TYPE": "LEAKAGE",
+                "ZONE": "ZONE 1",
+                "STATUS": "RESOLVED",
+                "SOURCE": "APP",
+            },
+            {
+                "COMP_NO": "KJ_APR",
+                "REG_DT": "15-04-2026 08:00",
+                "CLOSE_DT": "19-04-2026 20:00",
+                "RESOLVED_DT": "16-04-2026 20:00",  # 36h > 24h SLA from Apr 1
+                "COMP_TYPE": "LEAKAGE",
+                "ZONE": "ZONE 1",
+                "STATUS": "RESOLVED",
+                "SOURCE": "APP",
+            },
+        ]
+    )
+    norm = normalize_complaints(df)
+    assert norm.loc[0, "resolution_hours"] == 36.0
+    assert norm.loc[0, "sla_target_hours"] == 48.0
+    assert bool(norm.loc[0, "within_sla"]) is True
+    assert norm.loc[1, "resolution_hours"] == 48.0
+    assert norm.loc[1, "sla_target_hours"] == 48.0
+    assert bool(norm.loc[1, "within_sla"]) is True
+    assert norm.loc[2, "resolution_hours"] == 36.0
+    assert norm.loc[2, "sla_target_hours"] == 24.0
+    assert bool(norm.loc[2, "within_sla"]) is False
+
+
+def test_separate_tanker_and_billing_reports_and_month_snapshot():
+    df = normalize_complaints(_synthetic_raw_df())
+    tanker = build_tanker_report_by_zone(df)
+    billing = build_billing_report_by_month(df)
+
+    assert tanker.iloc[0].to_dict() == {
+        "Zone": "ZONE 2",
+        "Tanker Requests": 1,
+    }
+    assert billing.iloc[0].to_dict() == {
+        "Month": "2025-11",
+        "Billing Records": 1,
+    }
+
+    snapshot = build_month_end_snapshot(df, "2025-11-30")
+    assert snapshot["snapshot_date"] == "2025-11-30"
+    assert snapshot["registered_complaints"] == 4
+    assert snapshot["open_backlog"] == 1
+
+
 def test_filters_update_ranked_table_and_trends():
     normalized = normalize_complaints(_synthetic_raw_df())
+
+    kpis_direct = compute_kpis(normalized)
+    assert kpis_direct["registered_complaints"] == 4
+    assert kpis_direct["open_backlog"] == 1
 
     all_active = filter_complaints(normalized)
     assert len(all_active) == 4  # TEST and BILLING excluded by default
@@ -171,7 +260,8 @@ def test_filters_update_ranked_table_and_trends():
 
     daily_trend = build_trend_series(all_active, freq="D")
     assert daily_trend["registered"].sum() == 4
-    # On Nov 3, both KJ1002 (closed Nov 5) and KJ1003 (open) were active in backlog.
+    # On Nov 3, KJ1002 remains open after its fallback resolution date
+    # and KJ1003 is open; KJ1001 and KJ1004 have effective resolutions.
     assert list(daily_trend["open_backlog"]) == [0, 1, 2]
 
     monthly_trend = build_trend_series(all_active, freq="ME")
@@ -241,5 +331,5 @@ def test_streamlit_app_renders_and_updates_on_filter_change(
 
     assert not at.exception
     assert at.metric[0].value == "1"
-    assert len(at.dataframe) == 1
+    assert len(at.dataframe) == 3
     assert list(at.dataframe[0].value["Service Area"]) == ["ZONE 1"]
